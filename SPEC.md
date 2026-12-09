@@ -85,6 +85,14 @@ Fairness and reproducibility fixes that come first:
   of reading `train_features_F5.parquet`, whose provenance is unknown.
 - **One source per number:** the README states which notebook produced
   each row.
+- **Notebook 03 scope:** keep configuration, data contract, feature audit,
+  validation contract, baselines, tree-based models (LightGBM; XGBoost and
+  CatBoost only if time allows), Ridge, LightGBM tuning, and one "comparison
+  and final model" section that merges the current sections 09 and 11.
+  The ensemble section stays only as R4 step 5. The empty sections
+  06 Sequence / Deep Learning, 07 Advanced Forecasting Models and
+  12 Model Registry are removed; their ideas move to the README
+  "Next steps" (R6).
 
 Accept when: the README table holds only post-R1 numbers, with RMSLE per
 model, the change versus the best baseline, the per-fold spread, and error
@@ -108,6 +116,8 @@ step:
    `tuning/optuna_runner.py`: it passes the string columns `model_name` and
    `model_family` to `log_metrics`, which casts every value to float and
    crashes on trial 0.
+5. Simple average of the Ridge and LightGBM predictions (aligned on fold,
+   date, store and family), kept only if it beats the best single model.
 
 Accept when: an ablation table lists every step with its RMSLE, the delta
 versus v1 and versus the best baseline, and the per-fold spread. A step
@@ -135,7 +145,10 @@ planner should trust or distrust in this forecast).
 Accept when the README contains: the problem, the validation design, the
 leakage story (found, why it matters, how it was fixed, what it cost),
 the honest results and ablation tables, 2–3 plots exported from R5, the
-limits, and how to reproduce.
+limits, how to reproduce, and a short "Next steps" section: sequence and
+deep learning models (N-BEATS, N-HiTS, TFT), a two-stage zero / non-zero
+model for intermittent families, and per-family models, each with one line
+on why it was left out of this scope.
 
 ### R8. Domain-correct features
 
@@ -176,7 +189,8 @@ Accept when:
 - `models/basline.py` is renamed to `baseline.py`; duplicate functional and
   class APIs are reduced to one;
 - commented-out code in `pipeline.py` is removed;
-- all docstrings and comments are in English;
+- all docstrings, comments and notebook text are in English (done
+  2026-12-10; notebook outputs are refreshed when the notebooks are re-run);
 - notebooks import the installed package (`pip install -e .`) instead of
   editing `sys.path`;
 - tests cover fold boundaries (R2 plus at least one fold test);
@@ -228,3 +242,6 @@ negotiable.
 added the R3 fairness fixes, the Optuna fix in R4, R8, and the R7
 packaging and dead-code items. Fold boundaries, the RMSLE formula and
 per-fold Ridge preprocessing were found correct.
+
+2026-12-10: notebook 03 scope reduced (no sequence, advanced or registry
+sections); all notebooks, comments and docstrings translated to English.
