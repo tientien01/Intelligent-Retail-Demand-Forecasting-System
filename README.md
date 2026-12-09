@@ -70,13 +70,13 @@ tests/          pytest suite
 ## Getting started
 
 ```bash
-pip install -r requirements.txt
+uv sync                 # creates .venv from uv.lock (pip users: pip install -r requirements.txt && pip install -e .)
 # download the competition CSVs into data/raw/
-python -m pytest -q
+uv run pytest -q
 ```
 
-Then run the notebooks in order.
+Then start Jupyter with `uv run jupyter lab` (or pick the `.venv` kernel in VS Code) and run the notebooks in order.
 
 ## Tech stack
 
-Python · pandas · scikit-learn · LightGBM · CatBoost · MLflow · Optuna · pytest
+Python · uv · pandas · scikit-learn · LightGBM · CatBoost · MLflow · Optuna · pytest

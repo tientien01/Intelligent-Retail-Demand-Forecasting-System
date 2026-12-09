@@ -178,9 +178,10 @@ Accept when:
 
 - `config.PROJECT_ROOT` is derived from the package location, not the
   working directory, so scripts and tests run from the repo root;
-- `pyproject.toml` has `[build-system]` and `[project]` tables, so
-  `pip install -e .` installs the `favorita` package, and every import uses
-  `favorita...` (not `src.favorita...`);
+- `pyproject.toml` has `[build-system]` and `[project]` tables, the
+  environment is managed with uv (`uv sync`, `uv.lock`), and every import
+  uses `favorita...` (not `src.favorita...`) (done 2026-12-10; the notebooks'
+  leftover `sys.path` blocks are removed when they are re-run);
 - dead modules are removed: `features/builder.py`,
   `features/feature_engineering.py`, `models/trainers.py`, and
   `validation/contracts.build_fold_indices`;
@@ -207,9 +208,10 @@ Accept when:
     scores) is removed from git and `artifacts/models/` is gitignored;
   - the empty `app/` folder is deleted;
   - `.tientien/state/` is gitignored and untracked;
-- `requirements.txt` lists only what is imported: `torch`, `python-dotenv`
-  and `PyYAML` are removed (also `xgboost` and `catboost` if their rows are
-  dropped from R3), and `jupyter` is added so notebooks open outside VS Code;
+- dependencies list only what is imported: `torch`, `python-dotenv` and
+  `PyYAML` are removed and `jupyter` is a dev dependency (done 2026-12-10);
+  `xgboost` and `catboost` go too if their rows are dropped from R3;
+  `requirements.txt` is regenerated with `uv export` after every change;
 - `python -m pytest -q` passes.
 
 ## Interview readiness
