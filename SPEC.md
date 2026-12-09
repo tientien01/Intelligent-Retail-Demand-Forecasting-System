@@ -68,9 +68,28 @@ Re-run on the same 5 folds (15-day horizon, windows 2017-06-02 →
 2017-08-15): global mean, naive, seasonal average, Ridge and LightGBM with
 the incremental feature sets.
 
+Fairness and reproducibility fixes that come first:
+
+- **Lag baselines:** `predict_lag` (`models/basline.py`) falls back to the
+  global mean on forecast days beyond `lag_days` (days 8–15 for `lag_7`,
+  day 15 for `lag_14`). Use the latest same-weekday value on or before the
+  cutoff instead. Every baseline (global mean, naive, lag_7/14/28,
+  seasonal average, store × family mean) is printed in the table, so the
+  "best baseline" choice can be audited.
+- **Same target transform:** every model family trains on `log1p(sales)`
+  and predicts with `expm1`; `log_target` defaults to True in all adapters.
+  If time is short, drop XGBoost and CatBoost from the table rather than
+  report them unfairly.
+- **Notebook 03 runs:** its `model_family` values match the registry
+  (`lightgbm`, `ridge`, ...), and it rebuilds features from `src/` instead
+  of reading `train_features_F5.parquet`, whose provenance is unknown.
+- **One source per number:** the README states which notebook produced
+  each row.
+
 Accept when: the README table holds only post-R1 numbers, with RMSLE per
-model, the change versus the best baseline, and error by horizon day
-(1–15). The old 0.377 appears only in the "what I fixed" note.
+model, the change versus the best baseline, the per-fold spread, and error
+by horizon day (1–15). The old 0.377 appears only in the "what I fixed"
+note. Notebook 03 runs top to bottom on a fresh kernel.
 
 ### R4. Measured improvement
 
@@ -85,7 +104,10 @@ step:
    N days before the cutoff.
 3. Target and series encodings that are cutoff-safe (store × family mean,
    day-of-week profile).
-4. Optuna tuning of LightGBM on folds 1–4, final check on fold 5.
+4. Optuna tuning of LightGBM on folds 1–4, final check on fold 5. First fix
+   `tuning/optuna_runner.py`: it passes the string columns `model_name` and
+   `model_family` to `log_metrics`, which casts every value to float and
+   crashes on trial 0.
 
 Accept when: an ablation table lists every step with its RMSLE, the delta
 versus v1 and versus the best baseline, and the per-fold spread. A step
@@ -115,10 +137,42 @@ leakage story (found, why it matters, how it was fixed, what it cost),
 the honest results and ablation tables, 2–3 plots exported from R5, the
 limits, and how to reproduce.
 
+### R8. Domain-correct features
+
+Done together with R1, since the history features are rewritten there.
+
+- **Payday:** `is_payday` is true on the 15th and on the last day of every
+  month (`calendar.py` currently uses days 15 and 31 only).
+- **Holidays:** drop rows with `transferred == True` (the day was not
+  celebrated), keep `Transfer`, `Bridge` and `Additional` rows, treat
+  `Event` separately from holidays, and apply regional and local holidays
+  only to stores in that state or city.
+- **Calendar-based lags:** lags and rolling windows count calendar days, not
+  rows. Reindex each series to a full daily grid (train.csv has no Dec 25;
+  transactions.csv skips closed days) before `shift` and `rolling`.
+- **Oil:** reindex oil prices to a daily calendar and forward-fill before
+  merging, so weekends are not NaN.
+- **Notebook-only features:** `add_low_demand_features` (notebook 02,
+  linear) moves into `src/` and follows the R1 cutoff rule.
+
+Accept when: each item has a unit test on a toy frame (payday in 30-day
+months and February, a transferred holiday, a series with a missing date,
+an oil weekend), and the R3 table is produced with these features.
+
 ### R7. Code hygiene
 
 Accept when:
 
+- `config.PROJECT_ROOT` is derived from the package location, not the
+  working directory, so scripts and tests run from the repo root;
+- `pyproject.toml` has `[build-system]` and `[project]` tables, so
+  `pip install -e .` installs the `favorita` package, and every import uses
+  `favorita...` (not `src.favorita...`);
+- dead modules are removed: `features/builder.py`,
+  `features/feature_engineering.py`, `models/trainers.py`, and
+  `validation/contracts.build_fold_indices`;
+- LightGBM parameters are reproducible: a fixed `n_jobs` and seed, and
+  `subsample` used only together with `subsample_freq`;
 - `models/basline.py` is renamed to `baseline.py`; duplicate functional and
   class APIs are reduced to one;
 - commented-out code in `pipeline.py` is removed;
@@ -144,9 +198,17 @@ By the deadline the author can answer, from the repo, without notes:
 
 | Day | Work | Exit check |
 |---|---|---|
-| 1 (12-11) | R2 test first, then R1 designs A and B, then R3 table | test green; honest v1 known |
-| 2 (12-12) | R4 ablation steps, R7 hygiene | ablation table complete |
+| 1 (12-11) | R2 test first, then R1 designs A and B with R8 features, baseline fixes, then R3 table | tests green; honest v1 known |
+| 2 (12-12) | R4 ablation steps, notebook 03 re-run, R7 hygiene | ablation table complete |
 | 3 (12-13) | R5 notebook, R6 README, interview dry run | README final; all tests pass |
 
-If day 1 overruns, drop R4 steps 3–4 and SHAP first; R1, R2, R3, R5 and R6
-are not negotiable.
+If day 1 overruns, drop in this order: SHAP, R4 steps 3–4, XGBoost and
+CatBoost rows, the minor R7 items. R1, R2, R3, R5, R6 and R8 are not
+negotiable.
+
+## Review log
+
+2026-12-10: read-only ML and Python reviews of `src/` and notebooks 02–03
+added the R3 fairness fixes, the Optuna fix in R4, R8, and the R7
+packaging and dead-code items. Fold boundaries, the RMSLE formula and
+per-fold Ridge preprocessing were found correct.
