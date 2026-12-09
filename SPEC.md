@@ -4,9 +4,10 @@ Status: approved scope, 2026-12-10. Deadline: 2026-12-13.
 
 ## Goal
 
-Show a hiring team for a **Data Scientist** role that the author can frame a
-forecasting problem, validate it without leakage, improve a model against an
-honest baseline, and explain where and why the model fails.
+Show a hiring team for a **Data Scientist** or **AI Engineer** role that the
+author can frame a forecasting problem, validate it without leakage, improve
+a model against an honest baseline, explain where and why the model fails,
+and ship the model as a tested, containerised service on Azure (R9).
 
 The main audience is an **interviewer who asks follow-up questions**, not a
 two-minute README skim. Every number in the repo must survive "how did you
@@ -16,7 +17,9 @@ get this, and why should I trust it?".
 
 - No Kaggle submission or leaderboard score. The competition is used as a
   problem statement only; all scores are offline validation.
-- No demo app, API, Docker or deployment.
+- No production hardening: no authentication, no drift monitoring, no
+  scheduled retraining, no Azure ML workspace or managed endpoints. R9 is a
+  thin serving layer, and the README says so.
 - No new model families (deep learning, Prophet, ...) unless every
   requirement below is done.
 
@@ -87,7 +90,8 @@ Fairness and reproducibility fixes that come first:
   each row.
 - **Notebook 03 scope:** keep configuration, data contract, feature audit,
   validation contract, baselines, tree-based models (LightGBM; XGBoost and
-  CatBoost only if time allows), Ridge, LightGBM tuning, and one "comparison
+  CatBoost only if time allows), Ridge, LightGBM tuning (only if R4 step 4
+  is done), and one "comparison
   and final model" section that merges the current sections 09 and 11.
   The ensemble section stays only as R4 step 5. The empty sections
   06 Sequence / Deep Learning, 07 Advanced Forecasting Models and
@@ -105,7 +109,8 @@ note. Notebook 03 runs top to bottom on a fresh kernel.
 (call it v1), on the same folds. Beating the leaked 0.377 is not a goal.
 
 Candidate steps, each kept only if it lowers mean RMSLE versus the previous
-step:
+step. Steps 1–2 are required; steps 3–5 are stretch goals, done only if R9
+is on schedule:
 
 1. Design B over design A (R1).
 2. Zero-sales handling: predict 0 for series with no sales in the last
@@ -145,7 +150,9 @@ planner should trust or distrust in this forecast).
 Accept when the README contains: the problem, the validation design, the
 leakage story (found, why it matters, how it was fixed, what it cost),
 the honest results and ablation tables, 2–3 plots exported from R5, the
-limits, how to reproduce, and a short "Next steps" section: sequence and
+limits, how to reproduce, the R9 serving architecture (one diagram or
+list: train → artifact → batch predict → API → Azure), the API URL and a CI
+badge, and a short "Next steps" section: sequence and
 deep learning models (N-BEATS, N-HiTS, TFT), a two-stage zero / non-zero
 model for intermittent families, and per-family models, each with one line
 on why it was left out of this scope.
@@ -192,8 +199,6 @@ Accept when:
 - commented-out code in `pipeline.py` is removed;
 - all docstrings, comments and notebook text are in English (done
   2026-12-10; notebook outputs are refreshed when the notebooks are re-run);
-- notebooks import the installed package (`pip install -e .`) instead of
-  editing `sys.path`;
 - tests cover fold boundaries (R2 plus at least one fold test);
 - repository layout is unambiguous:
   - notebooks are renamed so the run order is clear
@@ -212,7 +217,59 @@ Accept when:
   `PyYAML` are removed and `jupyter` is a dev dependency (done 2026-12-10);
   `xgboost` and `catboost` go too if their rows are dropped from R3;
   `requirements.txt` is regenerated with `uv export` after every change;
-- `python -m pytest -q` passes.
+- `uv run pytest -q` passes.
+
+### R9. Serving layer and Azure deployment
+
+A thin, honest path from the trained model to a public endpoint. It starts
+only after R1–R3, so it never packages a leaky model.
+
+- **CLI** (`src/favorita/cli.py`, exposed as `favorita` via
+  `[project.scripts]`):
+  - `uv run favorita train` fits the final model on all data up to the
+    last training date with the `src/` feature pipeline, and saves the
+    model plus metadata (feature list, cutoff, package version, validation
+    RMSLE and its baseline) to `artifacts/models/`;
+  - `uv run favorita predict --cutoff 2017-08-15` builds cutoff-safe
+    features with the same code and writes the 15-day forecast for every
+    store × family to `artifacts/forecasts/`.
+- **Batch, not on-the-fly, inference:** the API serves the forecast file
+  produced by `predict`. The image then needs neither `train.csv` nor the
+  feature pipeline at request time, and train and serve share one code path.
+  This choice and its limit (forecasts are refreshed by re-running
+  `predict`, not per request) are documented in the README.
+- **API** (`src/favorita/api.py`, FastAPI + uvicorn):
+  - `GET /health`;
+  - `GET /metadata`: model version, cutoff, validation RMSLE and baseline;
+  - `GET /forecast?store_nbr=1&family=DAIRY`: 15 dated forecasts; unknown
+    store or family returns 404, invalid input returns 422.
+- **Tests:** `tests/test_api.py` uses FastAPI's `TestClient` with a tiny
+  fixture forecast file, no real data; a train/serve parity test asserts
+  that `predict` builds the same feature columns as training.
+- **Docker:** `python:3.13-slim` with uv, `uv sync --frozen --no-dev`,
+  non-root user, only the package, model and forecast file copied in.
+- **CI** (`.github/workflows/ci.yml`): on every push and pull request,
+  `uv sync` and `uv run pytest -q`; README shows the badge.
+- **Azure (Azure for Students):**
+  - resource group with Azure Container Registry (Basic) and an Azure
+    Container Apps environment (Consumption plan);
+  - the app scales to zero, `max-replicas` is 1, and a budget alert is set
+    on the subscription;
+  - deploy workflow on `main`: build image → push to ACR → update the
+    container app, authenticated with GitHub OIDC (federated credential);
+    no keys or passwords in the repo;
+  - the README gives the teardown command (`az group delete`).
+- **Approvals:** creating or changing Azure resources, pushing to GitHub
+  and running deploy workflows each wait for the author's explicit go.
+
+New dependencies: `fastapi` and `uvicorn` (runtime), `httpx` (dev, for
+`TestClient`); `uv.lock` and `requirements.txt` are regenerated.
+
+Accept when: `train` and `predict` run end to end from the raw CSVs; API
+and parity tests pass locally and in CI; `docker run -p 8000:8000` serves
+`/forecast` locally; the Azure URL returns a forecast and the README links
+it. Fallback if Azure is not live by noon on day 3: ship local Docker and
+CI, and move the deployment to "Next steps".
 
 ## Interview readiness
 
@@ -224,6 +281,10 @@ By the deadline the author can answer, from the repo, without notes:
 - What does the model gain over the seasonal baseline, and where does it lose?
 - Which features matter, and why external signals (oil, transactions) add
   little?
+- How is the model served, why batch forecasts instead of on-the-fly
+  features, and how do train and serve stay consistent?
+- What does the deployment cost, how is it secured, and what is missing
+  before real production use (auth, monitoring, retraining)?
 - What would you do next with one more week?
 
 ## Schedule
@@ -231,12 +292,13 @@ By the deadline the author can answer, from the repo, without notes:
 | Day | Work | Exit check |
 |---|---|---|
 | 1 (12-11) | R2 test first, then R1 designs A and B with R8 features, baseline fixes, then R3 table | tests green; honest v1 known |
-| 2 (12-12) | R4 ablation steps, notebook 03 re-run, R7 hygiene | ablation table complete |
-| 3 (12-13) | R5 notebook, R6 README, interview dry run | README final; all tests pass |
+| 2 (12-12) | R4 steps 1–2, notebook 03 re-run, R7 hygiene, R9 CLI (`train`, `predict`) | ablation table complete; forecast file produced |
+| 3 (12-13) | R9 API, Docker, CI, then Azure deploy (by noon); R5 notebook, R6 README, interview dry run | README final; CI green; URL live or fallback taken |
 
-If day 1 overruns, drop in this order: SHAP, R4 steps 3–4, XGBoost and
-CatBoost rows, the minor R7 items. R1, R2, R3, R5, R6 and R8 are not
-negotiable.
+If the schedule slips, drop in this order: SHAP, R4 steps 3–5, the Azure
+deployment (keep local Docker and CI), XGBoost and CatBoost rows, the R5
+holiday and payday breakdown, the minor R7 items. R1, R2, R3, R6, R8, the
+rest of R5, and R9 up to Docker and CI are not negotiable.
 
 ## Review log
 
@@ -247,3 +309,7 @@ per-fold Ridge preprocessing were found correct.
 
 2026-12-10: notebook 03 scope reduced (no sequence, advanced or registry
 sections); all notebooks, comments and docstrings translated to English.
+
+2026-12-10: environment moved to uv. Target roles widened to AI Engineer:
+R9 added (CLI, batch-served FastAPI, Docker, CI, Azure Container Apps on
+Azure for Students); R4 steps 3–5 became stretch goals to fit three days.
