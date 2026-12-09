@@ -1,5 +1,5 @@
 """
-các mô hình baseline tự định nghĩa
+Hand-written baseline forecasters.
 """
 
 
@@ -9,7 +9,7 @@ import pandas as pd
 from .contracts import BaseModel, ModelDataset
 
 
-# mọi validation row đều nhận mean(sales)
+# Every validation row gets mean(sales) from training.
 def predict_global_mean(
     train_df,
     valid_df,
@@ -28,7 +28,7 @@ def predict_global_mean(
     return baseline_prediction_arr
 
 
-# Dùng giá trị gần nhất đã biết của từng (store_nbr, family).
+# Use the last known value of each (store_nbr, family).
 def predict_naive(
     train_df,
     valid_df,
@@ -246,7 +246,7 @@ def predict_store_family_mean(
     )
 
 
-# Với mỗi (store_nbr, family, weekday), tính mean của tối đa SEASONAL_WINDOW quan sát gần nhất trong training.
+# For each (store_nbr, family, weekday), average up to SEASONAL_WINDOW most recent training observations.
 def predict_seasonal_average(
     train_df,
     valid_df,
