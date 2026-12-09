@@ -180,6 +180,22 @@ Accept when:
 - notebooks import the installed package (`pip install -e .`) instead of
   editing `sys.path`;
 - tests cover fold boundaries (R2 plus at least one fold test);
+- repository layout is unambiguous:
+  - notebooks are renamed so the run order is clear
+    (`02a_features_ridge.ipynb`, `02b_features_lightgbm.ipynb`), and the
+    README states that `00_understanding_data` is the data dictionary;
+  - `features/preprocess.py` (Ridge-only preprocessing) moves into
+    `models/linear.py`;
+  - `validation/contracts.py` is renamed to `validation/folds.py`, so it no
+    longer shares a name with `models/contracts.py`;
+  - generated feature files live in `data/processed/`, not in `data/`;
+  - `artifacts/models/ridge_with_rolling_final.joblib` (selected on leaked
+    scores) is removed from git and `artifacts/models/` is gitignored;
+  - the empty `app/` folder is deleted;
+  - `.tientien/state/` is gitignored and untracked;
+- `requirements.txt` lists only what is imported: `torch`, `python-dotenv`
+  and `PyYAML` are removed (also `xgboost` and `catboost` if their rows are
+  dropped from R3), and `jupyter` is added so notebooks open outside VS Code;
 - `python -m pytest -q` passes.
 
 ## Interview readiness
