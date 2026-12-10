@@ -4,6 +4,8 @@
 # Run outputs
 artifacts/runs/
 artifacts/r1/
+artifacts/r3/
+artifacts/r3_quick/
 
 # Python
 __pycache__/
