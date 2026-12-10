@@ -433,7 +433,7 @@ def run(
         gc.collect()
 
     if "optuna" in steps:
-        from favorita.tuning import tune_lightgbm
+        from favorita.tuning import best_lightgbm_params, tune_lightgbm
 
         fold_data, columns = [], None
         for _, fold_row in folds.iterrows():
@@ -449,11 +449,12 @@ def run(
         study = tune_lightgbm(fold_data, columns, dict(lgbm_base), n_trials, timeout=timeout, seed=42)
         wall = time.perf_counter() - tune_start
         del fold_data
-        tuned = {**lgbm_base, **study.best_params}
+        tuned = best_lightgbm_params(study)
         best_params = {
             "best_params": study.best_params,
             "refit_params": tuned,
             "best_value_selection_mean_rmsle": float(study.best_value),
+            "best_trial_fold_rmsle": study.best_trial.user_attrs["fold_rmsle"],
             "n_trials": len(study.trials),
             "wall_seconds": round(wall, 1),
             "selection_folds": list(selection),
@@ -468,6 +469,11 @@ def run(
                                  {"feature_group": best.columns_group}, keep_for_optuna=False)
         kept_frames.clear()
         gc.collect()
+        trial_rmsle = study.best_trial.user_attrs["fold_rmsle"]
+        refit_rmsle = fold_rows.set_index(fold_rows["fold_id"].astype(int))["rmsle"]
+        gaps = {f: float(refit_rmsle.loc[int(f)]) - v for f, v in trial_rmsle.items()}
+        print(f"Refit vs best trial on selection folds (should be ~0): {gaps}", flush=True)
+        best_params["refit_minus_trial_fold_rmsle"] = gaps
         final = with_zero(raw, base_name)
         if final is not raw:
             fold_rows = _score(final, "lightgbm", {"design": "B_direct", "feature_group": best.columns_group,

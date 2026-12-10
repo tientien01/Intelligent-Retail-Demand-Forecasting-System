@@ -106,6 +106,17 @@ def default_lightgbm_space(trial) -> dict[str, Any]:
     }
 
 
+def best_lightgbm_params(study) -> dict[str, Any]:
+    """Full parameters of the best ``tune_lightgbm`` trial.
+
+    ``study.best_params`` lists only sampled values; constants returned by the
+    search space (e.g. ``bagging_freq=1``) and ``base_params`` are missing, so
+    a refit from it is a different model.
+    """
+
+    return dict(study.best_trial.user_attrs["params"])
+
+
 def tune_lightgbm(
     fold_data: Sequence[tuple[Any, Any, Any]],
     columns: list[str],
@@ -122,7 +133,9 @@ def tune_lightgbm(
     objective is the mean RMSLE over those folds, each scored by
     ``pipeline.run_fold``. ``base_params`` (``n_estimators``, ``log_target``,
     seeds, ...) are kept; the search space overrides only what it returns.
-    Per-fold RMSLE is stored in the trial user attrs. Returns the Study.
+    Per-fold RMSLE and the full parameter set (base, search space and its
+    constants) are stored in the trial user attrs. Returns the Study; refit
+    with ``best_lightgbm_params(study)``, not ``study.best_params``.
     """
 
     import optuna
@@ -152,6 +165,7 @@ def tune_lightgbm(
             )
             scores[str(fold_id)] = float(metrics["rmsle"].iloc[0])
         trial.set_user_attr("fold_rmsle", scores)
+        trial.set_user_attr("params", params)
         return float(np.mean(list(scores.values())))
 
     def report(study, trial):

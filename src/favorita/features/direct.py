@@ -160,7 +160,8 @@ class _DirectContext:
 
         # Last-year days are at most ci + horizon - 361, which is before the cutoff
         # as long as horizon < 361; so no sales after the cutoff can be read.
-        assert horizon < min(LAST_YEAR_WINDOW), "last-year window would reach past the cutoff"
+        if horizon >= min(LAST_YEAR_WINDOW):
+            raise ValueError(f"horizon {horizon} would make the last-year window reach past the cutoff")
         values = self.sales.values
         with np.errstate(all="ignore"):
             ly_day = target_day - LAST_YEAR_DAYS

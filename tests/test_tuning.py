@@ -159,3 +159,26 @@ def test_run_optuna_study_logs_only_numeric_metrics(data):
         assert "rmsle" in logged
         bad = {k: v for k, v in logged.items() if not _is_numeric(v)}
         assert not bad, f"non-numeric values passed to log_metrics: {bad}"
+
+
+# R4 review: constants in the search space (bagging_freq=1) are not in study.best_params;
+# the refit must use the full parameter set of the best trial and reproduce its score.
+def test_best_lightgbm_params_keeps_search_space_constants(data):
+    from favorita.tuning import best_lightgbm_params, tune_lightgbm
+
+    def space(trial):
+        return {
+            "bagging_fraction": trial.suggest_float("bagging_fraction", 0.5, 0.6),
+            "bagging_freq": 1,
+        }
+
+    fold_data, columns = _fold_data(data)
+    study = tune_lightgbm(fold_data, columns, dict(BASE_PARAMS), n_trials=1, seed=42, search_space=space)
+    params = best_lightgbm_params(study)
+
+    assert "bagging_freq" not in study.best_params
+    assert params["bagging_freq"] == 1
+    assert params["bagging_fraction"] == study.best_params["bagging_fraction"]
+    for key, value in BASE_PARAMS.items():
+        assert params[key] == value
+    assert _manual_mean_rmsle(fold_data, columns, params) == pytest.approx(study.best_value, rel=1e-7)
