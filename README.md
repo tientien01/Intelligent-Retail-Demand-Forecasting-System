@@ -195,7 +195,8 @@ data/raw/test.csv ──predict──▶ artifacts/forecasts/{forecast.parquet, 
 - **Endpoints:** `GET /health`, `GET /metadata`, `GET /forecast?store_nbr=&family=` (404 for an unknown
   store or family, 422 for invalid input).
 - **Limits:** test.csv covers 16 days but the model forecasts 15, so 2017-08-31 is not forecast. A series
-  with no sales before the cutoff gets 0. This is a local service: no authentication, monitoring or
+  with no sales before the cutoff gets 0; validation never scored such series. `model.joblib` is a pickle:
+  load only models you trained yourself. This is a local service: no authentication, monitoring or
   retraining schedule, and no deployment (see Next steps in `SPEC.md`).
 
 ## Tech stack

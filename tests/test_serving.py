@@ -4,6 +4,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from favorita.features.presets import build_fold_dataset
 from favorita.serving import (
     build_forecast_features,
     build_training_table,
@@ -102,3 +103,44 @@ def test_saved_model_predicts_the_same(trained, tmp_path):
     pd.testing.assert_frame_equal(
         forecast(model, metadata, data, test), forecast(loaded, loaded_metadata, data, test)
     )
+
+
+def test_incomplete_forecast_window_is_rejected():
+    data, test = _split()
+    early = CUTOFF - pd.Timedelta(days=5)
+    data = {**data, "train": data["train"].loc[data["train"]["date"] <= early]}
+    model, metadata = train_model(data, params=SMALL, n_cutoffs=4)
+    # test.csv starts 5 days after the model's cutoff: 5 of the 15 days have no rows.
+    with pytest.raises(ValueError, match="15 days"):
+        forecast(model, metadata, data, test)
+
+
+def test_forecast_features_equal_the_validation_features_for_the_same_cutoff(trained):
+    """Serving builds exactly the rows the validation pipeline scores (values, not only columns)."""
+
+    data, test, _, metadata = trained
+    synthetic = make_synthetic_data()
+    fold = {
+        "train_end": CUTOFF,
+        "valid_start": CUTOFF + pd.Timedelta(days=1),
+        "valid_end": CUTOFF + pd.Timedelta(days=HORIZON),
+    }
+    _, valid, _ = build_fold_dataset(
+        synthetic.sales, fold, design="direct", n_cutoffs=4, step_days=7, horizon=HORIZON,
+        stores_df=synthetic.stores, holidays_df=synthetic.holidays, oil_df=synthetic.oil,
+        transactions_df=synthetic.transactions,
+    )
+    served = build_forecast_features(data, test, metadata)
+    columns = metadata["features"]
+    order = ["store_nbr", "family", "date"]
+    left = served.sort_values(order).reset_index(drop=True)[columns]
+    right = valid.sort_values(order).reset_index(drop=True)[columns]
+    pd.testing.assert_frame_equal(left, right, check_categorical=False)
+
+
+def test_forecast_ignores_sales_after_the_cutoff(trained):
+    data, test, model, metadata = trained
+    leaked = make_synthetic_data().sales  # same frame, but with the 15 future days of sales
+    expected = forecast(model, metadata, data, test)
+    actual = forecast(model, metadata, {**data, "train": leaked}, test)
+    pd.testing.assert_frame_equal(expected, actual)

@@ -47,8 +47,8 @@ def _predict(args) -> int:
     (out_dir / METADATA_FILE).write_text(json.dumps(served, indent=2), encoding="utf-8")
     n_series = result.groupby(["store_nbr", "family"]).ngroups
     print(
-        f"Forecast {n_series:,} series x {metadata['horizon']} days after {metadata['cutoff']} "
-        f"-> {out_dir / FORECAST_FILE}"
+        f"Forecast {len(result):,} rows ({n_series:,} series, {result['date'].nunique()} days) "
+        f"after {metadata['cutoff']} -> {out_dir / FORECAST_FILE}"
     )
     return 0
 

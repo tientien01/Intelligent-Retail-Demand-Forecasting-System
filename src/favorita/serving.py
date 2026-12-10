@@ -53,6 +53,10 @@ VALIDATION = {
     "validation_window": "5 folds x 15 days, 2017-06-02 to 2017-08-15",
     "baseline_name": "log_weekday_profile",
     "baseline_rmsle": 0.4348,
+    "validation_note": (
+        "Optuna tuned on folds 1-4; fold 5 (2017-08-01 to 2017-08-15) is the holdout, RMSLE 0.4030. "
+        "Series with no sales before a cutoff are not scored; the forecast gives them 0."
+    ),
 }
 
 MODEL_FILE = "model.joblib"
@@ -171,6 +175,14 @@ def forecast(model, metadata: dict, data: dict, test: pd.DataFrame, cutoff=None)
         raise ValueError(
             f"cutoff {pd.Timestamp(cutoff):%Y-%m-%d} differs from the model's cutoff "
             f"{model_cutoff:%Y-%m-%d}: train again with that cutoff."
+        )
+    horizon = metadata["horizon"]
+    window = pd.date_range(model_cutoff + pd.Timedelta(days=1), periods=horizon, freq="D")
+    missing = window.difference(pd.DatetimeIndex(test["date"].unique()))
+    if len(missing):
+        raise ValueError(
+            f"test data must cover the {horizon} days after the cutoff {model_cutoff:%Y-%m-%d}; "
+            f"{len(missing)} of the {horizon} days have no rows (first missing: {missing[0]:%Y-%m-%d})."
         )
     features = build_forecast_features(data, test, metadata)
     predicted = features[KEYS].copy()

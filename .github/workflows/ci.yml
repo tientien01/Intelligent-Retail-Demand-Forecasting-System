@@ -24,7 +24,7 @@ jobs:
           enable-cache: true
 
       - name: Install Python and dependencies from uv.lock
-        run: uv sync --frozen
+        run: uv sync --locked
 
       # Tests use small synthetic frames; the Kaggle data is not needed.
       - name: Run tests
