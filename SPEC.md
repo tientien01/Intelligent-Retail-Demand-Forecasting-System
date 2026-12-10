@@ -7,7 +7,7 @@ Status: approved scope, 2026-12-10. Deadline: 2026-12-13.
 Show a hiring team for a **Data Scientist** or **AI Engineer** role that the
 author can frame a forecasting problem, validate it without leakage, improve
 a model against an honest baseline, explain where and why the model fails,
-and ship the model as a tested, containerised service on Azure (R9).
+and serve the model's forecasts through a tested CLI and local API (R9).
 
 The main audience is an **interviewer who asks follow-up questions**, not a
 two-minute README skim. Every number in the repo must survive "how did you
@@ -152,8 +152,9 @@ Accept when the README contains: the problem, the validation design, the
 leakage story (found, why it matters, how it was fixed, what it cost),
 the honest results and ablation tables, 2–3 plots exported from R5, the
 limits, how to reproduce, the R9 serving architecture (one diagram or
-list: train → artifact → batch predict → API → Azure), the API URL and a CI
-badge, and a short "Next steps" section: sequence and
+list: train → artifact → batch predict → API), how to start the API
+locally, a CI badge, and a short "Next steps" section: cloud deployment
+(Docker image and a managed container service), sequence and
 deep learning models (N-BEATS, N-HiTS, TFT), a two-stage zero / non-zero
 model for intermittent families, and per-family models, each with one line
 on why it was left out of this scope.
@@ -222,10 +223,13 @@ Accept when:
   `requirements.txt` is regenerated with `uv export` after every change;
 - `uv run pytest -q` passes.
 
-### R9. Serving layer and Azure deployment
+### R9. Serving layer (local)
 
-A thin, honest path from the trained model to a public endpoint. It starts
-only after R1–R3, so it never packages a leaky model.
+A thin, honest path from the trained model to a local endpoint. It starts
+only after R1–R3, so it never packages a leaky model. Docker and cloud
+deployment are out of scope (decided 2026-12-10): the forecast is a batch
+file computed from a static 2017 dataset, so a public endpoint would serve
+a fixed file to no users. They move to the README's "Next steps".
 
 - **CLI** (`src/favorita/cli.py`, exposed as `favorita` via
   `[project.scripts]`):
@@ -237,11 +241,12 @@ only after R1–R3, so it never packages a leaky model.
     features with the same code and writes the 15-day forecast for every
     store × family to `artifacts/forecasts/`.
 - **Batch, not on-the-fly, inference:** the API serves the forecast file
-  produced by `predict`. The image then needs neither `train.csv` nor the
-  feature pipeline at request time, and train and serve share one code path.
-  This choice and its limit (forecasts are refreshed by re-running
-  `predict`, not per request) are documented in the README.
-- **API** (`src/favorita/api.py`, FastAPI + uvicorn):
+  produced by `predict`. It then needs neither `train.csv` nor the feature
+  pipeline at request time, and train and serve share one code path. This
+  choice and its limit (forecasts are refreshed by re-running `predict`,
+  not per request) are documented in the README.
+- **API** (`src/favorita/api.py`, FastAPI + uvicorn), started locally with
+  `uv run uvicorn favorita.api:app`:
   - `GET /health`;
   - `GET /metadata`: model version, cutoff, validation RMSLE and baseline;
   - `GET /forecast?store_nbr=1&family=DAIRY`: 15 dated forecasts; unknown
@@ -249,30 +254,16 @@ only after R1–R3, so it never packages a leaky model.
 - **Tests:** `tests/test_api.py` uses FastAPI's `TestClient` with a tiny
   fixture forecast file, no real data; a train/serve parity test asserts
   that `predict` builds the same feature columns as training.
-- **Docker:** `python:3.13-slim` with uv, `uv sync --frozen --no-dev`,
-  non-root user, only the package, model and forecast file copied in.
 - **CI** (`.github/workflows/ci.yml`): on every push and pull request,
   `uv sync` and `uv run pytest -q`; README shows the badge.
-- **Azure (Azure for Students):**
-  - resource group with Azure Container Registry (Basic) and an Azure
-    Container Apps environment (Consumption plan);
-  - the app scales to zero, `max-replicas` is 1, and a budget alert is set
-    on the subscription;
-  - deploy workflow on `main`: build image → push to ACR → update the
-    container app, authenticated with GitHub OIDC (federated credential);
-    no keys or passwords in the repo;
-  - the README gives the teardown command (`az group delete`).
-- **Approvals:** creating or changing Azure resources, pushing to GitHub
-  and running deploy workflows each wait for the author's explicit go.
+- **Approvals:** pushing to GitHub waits for the author's explicit go.
 
 New dependencies: `fastapi` and `uvicorn` (runtime), `httpx` (dev, for
 `TestClient`); `uv.lock` and `requirements.txt` are regenerated.
 
 Accept when: `train` and `predict` run end to end from the raw CSVs; API
-and parity tests pass locally and in CI; `docker run -p 8000:8000` serves
-`/forecast` locally; the Azure URL returns a forecast and the README links
-it. Fallback if Azure is not live by noon on day 3: ship local Docker and
-CI, and move the deployment to "Next steps".
+and parity tests pass locally and in CI; `uv run uvicorn favorita.api:app`
+serves `/forecast` locally.
 
 ## Interview readiness
 
@@ -286,8 +277,8 @@ By the deadline the author can answer, from the repo, without notes:
   little?
 - How is the model served, why batch forecasts instead of on-the-fly
   features, and how do train and serve stay consistent?
-- What does the deployment cost, how is it secured, and what is missing
-  before real production use (auth, monitoring, retraining)?
+- What is missing before real production use (deployment, auth,
+  monitoring, retraining), and why was it left out?
 - What would you do next with one more week?
 
 ## Schedule
@@ -296,12 +287,11 @@ By the deadline the author can answer, from the repo, without notes:
 |---|---|---|
 | 1 (12-11) | R2 test first, then R1 designs A and B with R8 features, baseline fixes, then R3 table | tests green; honest v1 known |
 | 2 (12-12) | R4 steps 1–2, notebook 03 re-run, R7 hygiene, R9 CLI (`train`, `predict`) | ablation table complete; forecast file produced |
-| 3 (12-13) | R9 API, Docker, CI, then Azure deploy (by noon); R5 notebook, R6 README, interview dry run | README final; CI green; URL live or fallback taken |
+| 3 (12-13) | R9 API and CI; R5 notebook, R6 README, interview dry run | README final; CI green; API serves locally |
 
-If the schedule slips, drop in this order: SHAP, R4 steps 3–5, the Azure
-deployment (keep local Docker and CI), XGBoost and CatBoost rows, the R5
-holiday and payday breakdown, the minor R7 items. R1, R2, R3, R6, R8, the
-rest of R5, and R9 up to Docker and CI are not negotiable.
+If the schedule slips, drop in this order: SHAP, R4 steps 3–5, the R5
+holiday and payday breakdown. R1–R3, R6, R8, the rest of R5, and R9 (CLI,
+API, CI) are not negotiable.
 
 ## Review log
 
@@ -322,3 +312,8 @@ LightGBM subsample guard (aliases resolved in the wrong order), fixed with a
 regression test. It also noted that `PROJECT_ROOT` from the package location
 breaks in a non-editable install; R9's Docker step must keep the install
 editable or add a path override.
+
+2026-12-10: R9 scope cut to the CLI, a local API and CI. Docker and the
+Azure deployment are dropped: batch forecasts of a static dataset give a
+public endpoint no user. Both move to the README's "Next steps". The
+non-editable-install note on `PROJECT_ROOT` above no longer applies.
