@@ -4,7 +4,7 @@ Date: 2026-12-10
 
 ## Status
 
-Active (plan approved 2026-12-10; phases 1-3 committed, full run in progress)
+Completed 2026-12-10
 
 ## Outcome
 
@@ -253,8 +253,16 @@ Handoff note (2026-12-10, session paused for token budget):
 - [x] 4. Ensemble (step 5): not kept
 - [x] 5. Encodings G6 (step 3): not kept
 - [x] 6. Optuna fix and tuning (step 4): kept
-- [ ] 7. Notebook 03 + README
-- [ ] 8. Review and commits
+- Update (phase 7-8): notebook 03 section 8 and README R4 table added
+  (64ffd1b). Reviewer: no blocking issue. Skeptic: headline numbers matched,
+  but the Optuna refit dropped `bagging_freq=1` (constants are not in
+  `study.best_params`), so the refit was not the tuned model; zero-rule
+  counts in the docs were off (my probe counted rows v1 already predicted
+  as 0). Fixed in 2a46a89 (`best_lightgbm_params`, refit-vs-trial check,
+  G6 guard raises ValueError), full run repeated, docs corrected.
+
+- [x] 7. Notebook 03 + README
+- [x] 8. Review and commits
 
 ## Decisions
 
@@ -326,4 +334,26 @@ Handoff note (2026-12-10, session paused for token budget):
 
 ## Result
 
-(Filled in before moving to completed.)
+Validation: 5 folds x 15 days, 2017-06-02 -> 2017-08-15, 26,730 rows per
+fold; best baseline `log_weekday_profile` 0.4348; selection on folds 1-4,
+fold 5 used only as the holdout keep gate.
+
+| Step | Mean RMSLE | Fold 5 | vs v1 | Kept |
+|---|---:|---:|---:|:---:|
+| reference: design A | 0.4029 | 0.4067 | +0.0105 | - |
+| 1. v1 (design B, G5) | 0.3924 | 0.4065 | 0 | yes |
+| 2. zero rule N=28 | 0.3934 | 0.4117 | +0.0010 | no |
+| 3. G6 encodings | 0.3916 | 0.4058 | -0.0007 | no |
+| 4. Optuna (21 trials, G5) | 0.3881 | 0.4030 | -0.0043 | yes |
+| 5. Ridge + LightGBM log average | 0.4010 | 0.4378 | +0.0086 | no |
+
+Final model for R9: LightGBM design B, G5, `refit_params` in
+`artifacts/r4/best_params.json` (-10.8% vs baseline). Refit equals the best
+trial on folds 1-4 (difference 0.0). Lead recomputed all 20 R4 (model,
+fold) scores from `artifacts/r4/predictions.parquet`: max diff 0.0.
+
+Follow-ups (not done):
+- Test that `r4_ablation.run` passes only the selection folds to
+  `tune_lightgbm` (today guaranteed by construction, untested).
+- `best_params.json` lives in gitignored `artifacts/r4`; R9 needs a
+  committed copy of the final parameters.
