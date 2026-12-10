@@ -48,6 +48,36 @@ def build_common_features(
     return restore_panel_order(data)
 
 
+def build_fold_features(
+    df: pd.DataFrame,
+    train_end: pd.Timestamp,
+    *,
+    stores_df: pd.DataFrame | None = None,
+    holidays_df: pd.DataFrame | None = None,
+    oil_df: pd.DataFrame | None = None,
+    transactions_df: pd.DataFrame | None = None,
+) -> pd.DataFrame:
+    """Build features for one validation fold whose training data ends at ``train_end``.
+
+    Contract: features of rows dated after ``train_end`` may depend only on
+    sales and transactions dated on or before ``train_end``. Calendar,
+    holidays, store metadata and ``onpromotion`` are known in advance.
+
+    Known defect (SPEC.md, R1): this still builds every feature on the full
+    panel and ignores ``train_end``, so history features of validation rows
+    read sales and transactions from inside the forecast window.
+    ``tests/test_leakage.py`` checks the contract.
+    """
+
+    return build_common_features(
+        df=df,
+        stores_df=stores_df,
+        holidays_df=holidays_df,
+        oil_df=oil_df,
+        transactions_df=transactions_df,
+    )
+
+
 def _categorical_columns(data: pd.DataFrame) -> list[str]:
     return [
         column

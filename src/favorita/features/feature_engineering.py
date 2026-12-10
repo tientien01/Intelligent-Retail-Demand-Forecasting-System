@@ -9,6 +9,7 @@ from .calendar import add_calendar_features
 from .presets import (
     build_common_features,
     build_deep_learning_features,
+    build_fold_features,
     build_linear_features,
     build_tree_features,
 )
@@ -16,6 +17,7 @@ from .presets import (
 __all__ = [
     "add_calendar_features",
     "build_common_features",
+    "build_fold_features",
     "build_linear_features",
     "build_tree_features",
     "build_deep_learning_features",
