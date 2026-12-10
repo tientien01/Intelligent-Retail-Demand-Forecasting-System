@@ -237,12 +237,22 @@ Handoff note (2026-12-10, session paused for token budget):
   started: `uv run python -m favorita.experiments.r4_ablation` →
   `artifacts/r4/`.
 
+- Update: full run done (3226 s; Optuna 23 trials in 2887 s, stopped by
+  the 45 min cap). 5 folds x 15 days, 2017-06-02 -> 2017-08-15, baseline
+  `log_weekday_profile` 0.4348. Mean RMSLE (fold 5): v1 0.3924 (0.4065);
+  zero rule N=28 0.3934 (0.4117) not kept; G6 0.3916 (0.4058) not kept,
+  -0.0007 is inside the 0.002 tie band; Optuna on G5 0.3880 (0.4019) kept,
+  -0.0044 vs v1; Ridge+LightGBM log average 0.4008 (0.4367) not kept.
+  Lead recomputed all 25 (model, fold) RMSLE values from
+  `artifacts/r4/predictions.parquet`: max abs diff 0.0, 133,650 rows per
+  model. Checkpoint reported to the user. Next: phases 7-8.
+
 - [x] 1. Contracts and red tests
 - [x] 2. Zero-sales rule (step 2)
-- [x] 3. R4 runner with steps 1–2 (full run pending)
-- [ ] 4. Ensemble (step 5)
-- [ ] 5. Encodings G6 (step 3), if approved
-- [ ] 6. Optuna fix and tuning (step 4)
+- [x] 3. R4 runner with steps 1–2
+- [x] 4. Ensemble (step 5): not kept
+- [x] 5. Encodings G6 (step 3): not kept
+- [x] 6. Optuna fix and tuning (step 4): kept
 - [ ] 7. Notebook 03 + README
 - [ ] 8. Review and commits
 
