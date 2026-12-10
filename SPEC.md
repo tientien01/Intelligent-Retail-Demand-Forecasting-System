@@ -225,6 +225,9 @@ Accept when:
 
 ### R9. Serving layer (local)
 
+Status: done 2026-12-10 locally; CI to be confirmed on GitHub
+(plan `docs/plans/completed/r9-serving-layer.md`).
+
 A thin, honest path from the trained model to a local endpoint. It starts
 only after R1–R3, so it never packages a leaky model. Docker and cloud
 deployment are out of scope (decided 2026-12-10): the forecast is a batch

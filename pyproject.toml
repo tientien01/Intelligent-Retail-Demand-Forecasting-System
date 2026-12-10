@@ -17,13 +17,19 @@ dependencies = [
     "seaborn>=0.13.2",
     "plotly>=7.0.0",
     "tqdm>=4.70.1",
+    "fastapi>=0.166.0",
+    "uvicorn>=0.56.0",
 ]
+
+[project.scripts]
+favorita = "favorita.cli:main"
 
 [dependency-groups]
 dev = [
     "pytest>=9.0.3",
     "jupyter",
     "ipykernel>=7.3.0",
+    "httpx>=0.29.0",
 ]
 
 [build-system]

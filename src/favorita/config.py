@@ -10,6 +10,7 @@ CONFIG_DIR = PROJECT_ROOT / "config"
 ARTIFACTS_DIR = PROJECT_ROOT / "artifacts"
 MODELS_DIR = ARTIFACTS_DIR / "models"
 RUNS_DIR = ARTIFACTS_DIR / "runs"
+FORECASTS_DIR = ARTIFACTS_DIR / "forecasts"  # written by `favorita predict`, served by the API
 CONFIG_VERSION = "v1"
 
 # Raw dataset files

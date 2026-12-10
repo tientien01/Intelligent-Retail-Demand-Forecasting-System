@@ -1,5 +1,7 @@
 # Intelligent Retail Demand Forecasting System
 
+[![CI](https://github.com/tientien01/Intelligent-Retail-Demand-Forecasting-System/actions/workflows/ci.yml/badge.svg)](https://github.com/tientien01/Intelligent-Retail-Demand-Forecasting-System/actions/workflows/ci.yml)
+
 Daily sales forecasting for **Corporación Favorita**, a grocery chain in Ecuador, built on the Kaggle competition
 [Store Sales – Time Series Forecasting](https://www.kaggle.com/competitions/store-sales-time-series-forecasting).
 
@@ -152,6 +154,9 @@ src/favorita/
   evaluation/   RMSLE, MAE, RMSE, bias
   tracking/     MLflow integration
   tuning/       Optuna runner
+  serving.py    train the final model, forecast the next 15 days
+  cli.py        `favorita train` / `favorita predict`
+  api.py        local FastAPI app serving the forecast file
 tests/          pytest suite
 ```
 
@@ -165,6 +170,35 @@ uv run pytest -q
 
 Then start Jupyter with `uv run jupyter lab` (or pick the `.venv` kernel in VS Code) and run the notebooks in order.
 
+## Serving the forecast
+
+```bash
+uv run favorita train                          # ~75 s: final model on all data up to 2017-08-15
+uv run favorita predict --cutoff 2017-08-15    # 1,782 series x 15 days -> artifacts/forecasts/
+uv run uvicorn favorita.api:app                # http://127.0.0.1:8000/docs
+curl "http://127.0.0.1:8000/forecast?store_nbr=1&family=DAIRY"
+```
+
+```
+data/raw/*.csv ──train──▶ artifacts/models/{model.joblib, metadata.json}
+                               │
+data/raw/test.csv ──predict──▶ artifacts/forecasts/{forecast.parquet, metadata.json} ──▶ FastAPI
+```
+
+- **Model:** the R4 winner (LightGBM, design B, feature group G5, Optuna parameters), refit on 52 weekly
+  cutoffs up to 2017-08-15. `/metadata` reports its validation RMSLE (0.3881) next to the baseline (0.4348).
+- **Batch, not on-the-fly:** `predict` writes the whole 15-day forecast once; the API only reads that file.
+  The API needs no raw data and no feature code at request time, and train and predict share one feature
+  pipeline. The limit: a new forecast means re-running `predict` and restarting the server.
+- **Train/serve consistency:** `train` records every feature's dtype and category set; `predict` casts its
+  features to that schema, and a test fails if the two ever differ.
+- **Endpoints:** `GET /health`, `GET /metadata`, `GET /forecast?store_nbr=&family=` (404 for an unknown
+  store or family, 422 for invalid input).
+- **Limits:** test.csv covers 16 days but the model forecasts 15, so 2017-08-31 is not forecast. A series
+  with no sales before the cutoff gets 0; validation never scored such series. `model.joblib` is a pickle:
+  load only models you trained yourself. This is a local service: no authentication, monitoring or
+  retraining schedule, and no deployment (see Next steps in `SPEC.md`).
+
 ## Tech stack
 
-Python · uv · pandas · scikit-learn · LightGBM · MLflow · Optuna · pytest
+Python · uv · pandas · scikit-learn · LightGBM · MLflow · Optuna · FastAPI · pytest · GitHub Actions
