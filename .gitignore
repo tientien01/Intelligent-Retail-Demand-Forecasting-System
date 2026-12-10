@@ -3,6 +3,7 @@
 
 # Run outputs
 artifacts/runs/
+artifacts/r1/
 
 # Python
 __pycache__/
