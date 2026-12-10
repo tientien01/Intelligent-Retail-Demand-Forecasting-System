@@ -62,7 +62,8 @@ Findings:
 Starting from v1, each step changes one thing and is compared with the last kept step on the same 5 folds
 and rows (`favorita.experiments.r4_ablation`, `artifacts/r4/ablation.csv`). Every free choice (the zero
 window N, the Optuna parameters) was made on folds 1–4 only; fold 5 (2017-08-01 → 08-15) is the holdout. A
-step is kept when its mean RMSLE drops by more than 0.002 **and** its fold-5 RMSLE does not rise.
+step is kept when its mean RMSLE drops by more than 0.002 **and** its fold-5 RMSLE does not rise, so fold 5
+takes part in the keep decision but never in choosing N or parameters.
 
 | Step | RMSLE | Std | Fold 5 (holdout) | vs. v1 | vs. baseline | Kept |
 |---|---:|---:|---:|---:|---:|:---:|
@@ -70,19 +71,20 @@ step is kept when its mean RMSLE drops by more than 0.002 **and** its fold-5 RMS
 | 1. Design B, G5 (v1) | 0.3924 | 0.0089 | 0.4065 | – | −9.8% | ✓ |
 | 2. Zero-sales rule (N = 28 days) | 0.3934 | 0.0111 | 0.4117 | +0.0010 | −9.5% | ✗ |
 | 3. G6 encodings (last-year sales, family and store means) | 0.3916 | 0.0103 | 0.4058 | −0.0007 | −9.9% | ✗ |
-| **4. Optuna-tuned LightGBM (G5)** | **0.3880** | **0.0102** | **0.4019** | **−0.0044** | **−10.8%** | ✓ |
-| 5. Ridge + LightGBM, average in log space | 0.4008 | 0.0220 | 0.4367 | +0.0085 | −7.8% | ✗ |
+| **4. Optuna-tuned LightGBM (G5)** | **0.3881** | **0.0105** | **0.4030** | **−0.0043** | **−10.8%** | ✓ |
+| 5. Ridge + LightGBM, average in log space | 0.4010 | 0.0224 | 0.4378 | +0.0086 | −7.8% | ✗ |
 
-- **Tuning is the only step that pays**, and only a little: −0.0044 on the mean, better on every fold, and
-  −0.0046 on the holdout fold that the search never saw. The gain is smaller than the spread across folds
-  (std ≈ 0.009). Optuna ran 23 trials before its 45-minute cap; the parameters are in
-  `artifacts/r4/best_params.json`.
-- **The zero-sales rule** changes folds 1–4 by at most 0.0001, because v1 already predicts close to 0 for
-  series with 4 weeks of zero sales. In fold 5, 8 of those series sold again, and a hard 0 costs more under
-  RMSLE than it saves.
+- **Tuning is the only step that pays**, and only a little: −0.0043 on the mean, better on every fold, and
+  −0.0035 on the holdout fold that the search never saw. The gain is smaller than the spread across folds
+  (std ≈ 0.009). Optuna ran 21 trials before its 45-minute cap; the refit reproduces the best trial's
+  scores on folds 1–4 exactly, and the full parameters are in `artifacts/r4/best_params.json`.
+- **The zero-sales rule** zeroes 96–111 series per fold and changes folds 1–4 by less than 0.0002,
+  because v1 already predicts close to 0 for series with 4 weeks of zero sales. In fold 5, 7 of those
+  series sold again, 255 units in total (4–34 in folds 1–4), and a hard 0 costs more under RMSLE than it
+  saves.
 - **G6 encodings** move the score by less than the tie band: the existing history features already carry
   that signal.
-- **Averaging with Ridge** hurts on every fold, most on fold 5, where Ridge itself is weak (0.494).
+- **Averaging with Ridge** hurts on every fold, most on fold 5 (0.4378), where Ridge itself is weak (0.494).
 
 **Final model:** LightGBM on design B with the 48 G5 features and the tuned parameters, RMSLE **0.388**
 (5 folds × 15 days, 2017-06-02 → 2017-08-15), 10.8% better than the log weekday profile baseline.
