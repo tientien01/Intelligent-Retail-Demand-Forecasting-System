@@ -153,7 +153,7 @@ leakage story (found, why it matters, how it was fixed, what it cost),
 the honest results and ablation tables, 2–3 plots exported from R5, the
 limits, how to reproduce, the R9 serving architecture (one diagram or
 list: train → artifact → batch predict → API), how to start the API
-locally, a CI badge, and a short "Next steps" section: cloud deployment
+locally, and a short "Next steps" section: cloud deployment
 (Docker image and a managed container service), sequence and
 deep learning models (N-BEATS, N-HiTS, TFT), a two-stage zero / non-zero
 model for intermittent families, and per-family models, each with one line
@@ -258,7 +258,7 @@ a fixed file to no users. They move to the README's "Next steps".
   fixture forecast file, no real data; a train/serve parity test asserts
   that `predict` builds the same feature columns as training.
 - **CI** (`.github/workflows/ci.yml`): on every push and pull request,
-  `uv sync` and `uv run pytest -q`; README shows the badge.
+  `uv sync` and `uv run pytest -q`.
 - **Approvals:** pushing to GitHub waits for the author's explicit go.
 
 New dependencies: `fastapi` and `uvicorn` (runtime), `httpx` (dev, for
@@ -320,3 +320,7 @@ editable or add a path override.
 Azure deployment are dropped: batch forecasts of a static dataset give a
 public endpoint no user. Both move to the README's "Next steps". The
 non-editable-install note on `PROJECT_ROOT` above no longer applies.
+
+2026-12-10: R5 done (notebook 04, figures in `docs/figures/`). R6: the
+author removed the CI badge from the README and from R6's acceptance check;
+CI itself still runs on every push and pull request.
