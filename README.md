@@ -1,12 +1,16 @@
 # Intelligent Retail Demand Forecasting System
 
-[![CI](https://github.com/tientien01/Intelligent-Retail-Demand-Forecasting-System/actions/workflows/ci.yml/badge.svg)](https://github.com/tientien01/Intelligent-Retail-Demand-Forecasting-System/actions/workflows/ci.yml)
-
 Daily sales forecasting for **Corporación Favorita**, a grocery chain in Ecuador, built on the Kaggle competition
 [Store Sales – Time Series Forecasting](https://www.kaggle.com/competitions/store-sales-time-series-forecasting).
 
 **Task:** predict `sales` for every (store × product family) pair — 54 stores × 33 families — for the
 15 days after the training data ends. **Metric:** RMSLE.
+
+**In short:** the final LightGBM model scores RMSLE **0.388** against **0.435** for the best simple baseline
+(5 folds × 15 days, 2017-06-02 → 2017-08-15), after a leakage bug that had made an earlier score look like
+0.377 was found and fixed. It is reliable for staple families and large stores, and weak on low-volume
+lines and on seasonal ramps it has not seen yet ([Where the model fails](#where-the-model-fails-r5)). A CLI
+and a local API serve its 15-day forecast ([Serving the forecast](#serving-the-forecast)).
 
 ## Results
 
@@ -113,16 +117,62 @@ Reproduce: `uv run python -m favorita.experiments.r4_ablation` (about 55 minutes
 Reproduce: `uv run python -m favorita.experiments.r3_results` (about 12 minutes on a laptop), or run
 notebook 03.
 
-### What I fixed
+### The leakage bug: found, why it mattered, fixed, what it cost
 
-An earlier version of this README reported RMSLE **0.377** for LightGBM. Those features were built on the
-full panel and the folds were sliced afterwards, so inside a 15-day window `sales_lag_1`, the rolling
-statistics and the transaction lags read actual values from earlier days of the same window. The score
-measured one-day-ahead accuracy, and its error did not grow with the horizon. The fix hides everything
-after the cutoff before features are built, and a regression test guards it. The honest score is 0.392, 9.8% better than the best simple baseline, and 0.388 (10.8%) after tuning.
+- **Found.** An earlier version of this README reported RMSLE **0.377** for LightGBM. A review of the feature
+  code found the bug; the symptom that confirms it is the error by forecast day, which did not grow with the
+  horizon, something a real 15-day forecast cannot do.
+- **Why it mattered.** Features were built once on the full panel and the folds were sliced afterwards. Inside
+  a 15-day window, `sales_lag_1`, the rolling statistics and the transaction lags read actual sales from
+  earlier days of the same window. The score measured one-day-ahead accuracy, which is not the task, and the
+  comparison with the baselines (which only see data up to the cutoff) was unfair.
+- **Fixed.** Each fold now hides sales, transactions and oil after its cutoff *before* any feature is built,
+  and features are computed "as of the cutoff" (design B). `tests/test_leakage.py` changes every value after
+  the cutoff and fails if any validation feature moves.
+- **What it cost.** The honest v1 score is 0.392 instead of 0.377, and its lead over the baseline shrank to
+  9.8%. Review of the same code also showed that the arithmetic seasonal baseline flattered the model, so the
+  log weekday profile baseline was added. After tuning, the final score is 0.388 (10.8% better).
 
-Limits: scores are offline validation only; no Kaggle leaderboard score is reported. Notebooks 02 still
-use the old, leaky feature builders and are kept only as a record of the exploration.
+## Where the model fails (R5)
+
+`notebooks/04_error_analysis.ipynb` splits the final model's validation error (5 folds × 15 days,
+2017-06-02 → 2017-08-15, against the log weekday profile baseline). Every table comes from
+`favorita.evaluation.error_analysis`. Groupings that depend on sales use only data up to each fold's cutoff.
+
+![Error by series volume](docs/figures/r5_error_by_volume.png)
+
+**Volume explains the error better than any other split.** Series that sell 1–10 units a day are 22% of rows
+but 50% of the squared log error, and they are under-forecast by 28% in total. Series selling 100 or more a
+day are 38% of rows and 10% of the error. The model beats the baseline in every volume bucket.
+
+![Forecast versus actual for three series](docs/figures/r5_forecast_vs_actual.png)
+
+**Three typical series.** The largest series (store 45, GROCERY I) follows the weekly cycle with RMSLE 0.119.
+A low-volume series (store 23, PET SUPPLIES, about 4 a day) gets a smooth level and misses the day-to-day
+spikes. SCHOOL AND OFFICE SUPPLIES shows the one systematic failure: the back-to-school ramp starts inside the
+window, and the forecast reaches only about 25% of the family's actual volume.
+
+![Error by forecast day](docs/figures/r5_error_by_horizon.png)
+
+**Error grows with the horizon**, from 0.370 on days 1–2 to 0.402 on day 12. The lead over the baseline
+stays between 0.040 and 0.064 on every day. The baseline's spike on day 11 is the 2017-08-11 national
+holiday in fold 5.
+
+What a store planner should take from this:
+
+1. **Trust it for staples and large stores.** GROCERY I, PRODUCE, DAIRY and BREAD/BAKERY have RMSLE
+   0.13–0.15 and a total volume error within ±3%.
+2. **Read low-volume lines as a range, not a number.** They carry half of the error and are under-forecast;
+   order them with safety stock.
+3. **Do not trust it before a seasonal ramp it has not seen.** Seasonal campaigns need a planner override.
+4. **Expect wider error further out.** The day-1 to day-12 gap (0.03) is larger than the whole gain from
+   tuning (0.004), so a fresh forecast matters more than parameter tuning.
+5. **Holidays are less accurate (0.427 vs 0.387 on normal days) but far better than the baseline (0.547).**
+   Most holiday rows come from one date, so read that result with care.
+
+The model mostly forecasts "the recent level, shaped by the weekday". The six sales-history features hold 97%
+of LightGBM's gain, and `sales_mean_7` alone holds 59%. That explains both its accuracy on stable staples and
+its blindness to seasonal shifts.
 
 ## Approach
 
@@ -136,6 +186,9 @@ use the old, leaky feature builders and are kept only as a record of the explora
    regression test proves it (see Results).
 4. **Benchmarking** — eight baselines, Ridge and LightGBM through one model factory, all models on
    `log1p(sales)`, scored on identical rows by one reproducible runner.
+5. **Measured improvement** — one change at a time from v1, choices made on folds 1–4, fold 5 as holdout (R4).
+6. **Error analysis** — where and why the final model fails, in business terms (R5).
+7. **Serving** — `favorita train` / `favorita predict` and a local FastAPI app over the batch forecast (R9).
 
 ## Repository layout
 
@@ -146,18 +199,21 @@ notebooks/
   02a_features_ridge.ipynb          feature ablation with Ridge
   02b_features_lightgbm.ipynb       feature ablation with LightGBM
   03_model_selection.ipynb          baselines, validation contract, model selection, R4 ablation
+  04_error_analysis.ipynb           error by family, store, horizon, holidays, volume; findings
 src/favorita/
   data/         loading and schema checks
   features/     calendar, history (lags/rolling), external, presets
   models/       baselines, linear and tree-based models, factory
   validation/   rolling-origin fold contracts
-  evaluation/   RMSLE, MAE, RMSE, bias
+  evaluation/   RMSLE, MAE, RMSE, bias; error analysis by group
+  experiments/  R1/R3/R4 runners that produce every reported number
   tracking/     MLflow integration
   tuning/       Optuna runner
   serving.py    train the final model, forecast the next 15 days
   cli.py        `favorita train` / `favorita predict`
   api.py        local FastAPI app serving the forecast file
 tests/          pytest suite
+docs/           plans, decisions, figures used in this README
 ```
 
 ## Getting started
@@ -168,7 +224,16 @@ uv sync                 # creates .venv from uv.lock (pip users: pip install -r 
 uv run pytest -q
 ```
 
-Then start Jupyter with `uv run jupyter lab` (or pick the `.venv` kernel in VS Code) and run the notebooks in order.
+Reproduce every reported number, in order:
+
+```bash
+uv run python -m favorita.experiments.r3_results     # ~12 min: baselines, Ridge, LightGBM -> artifacts/r3/
+uv run python -m favorita.experiments.r4_ablation    # ~55 min: R4 steps, Optuna -> artifacts/r4/
+uv run favorita train                                 # ~75 s: final model -> artifacts/models/ (needed by notebook 04)
+```
+
+Then start Jupyter with `uv run jupyter lab` (or pick the `.venv` kernel in VS Code) and run notebooks 03 and 04.
+Notebooks 00–02 are exploration and do not need the runners.
 
 ## Serving the forecast
 
@@ -197,7 +262,35 @@ data/raw/test.csv ──predict──▶ artifacts/forecasts/{forecast.parquet, 
 - **Limits:** test.csv covers 16 days but the model forecasts 15, so 2017-08-31 is not forecast. A series
   with no sales before the cutoff gets 0; validation never scored such series. `model.joblib` is a pickle:
   load only models you trained yourself. This is a local service: no authentication, monitoring or
-  retraining schedule, and no deployment (see Next steps in `SPEC.md`).
+  retraining schedule, and no deployment (see [Next steps](#next-steps)).
+
+## Limits
+
+- **Offline validation only.** No Kaggle leaderboard score is reported; the competition is used as a problem
+  statement. All scores come from 5 folds in summer 2017 (2017-06-02 → 2017-08-15), so they say nothing
+  about December or other seasons.
+- **Selection used the validation window.** Optuna and the zero-rule window were chosen on folds 1–4; fold 5 is
+  the only untouched check, and the tuning gain (0.004) is smaller than the spread across folds (std ≈ 0.009).
+- **Error analysis limits.** Feature importance is LightGBM gain from the final refit, not SHAP and not the fold
+  models. The holiday result rests mostly on one national holiday; no "Event" day falls in the window.
+- **Old notebooks.** Notebooks 02a/02b still use the old, leaky feature builders and are kept only as a record
+  of the exploration; their scores are not valid 15-day results.
+- **Not a production system.** See the serving limits above.
+
+## Next steps
+
+Each item was left out of this three-day scope on purpose:
+
+- **Cloud deployment** (Docker image on a managed container service): the forecast is a batch file for a static
+  dataset, so a public endpoint would have no user yet; the local API shows the serving design.
+- **Two-stage zero / non-zero model for intermittent families:** the most promising next step, since
+  low-volume series carry half of the error (R5). The simplest version, a hard zero rule, did not pay in R4.
+- **Per-family models or per-family seasonal features:** would target ramps such as back-to-school. Left out
+  because 33 models × 5 folds multiplies training cost, and small families risk overfitting; last-year
+  features (G6) did not pass the tie band overall in R4.
+- **Sequence and deep learning models** (N-BEATS, N-HiTS, TFT): gradient boosting on lag features is the
+  strong tabular reference to beat first, and these models need far more tuning and compute than the scope
+  allowed.
 
 ## Tech stack
 
