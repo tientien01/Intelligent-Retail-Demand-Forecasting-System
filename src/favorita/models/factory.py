@@ -7,7 +7,7 @@ pipeline does not need model-family-specific branches.
 
 from typing import Any
 
-from .basline import (
+from .baseline import (
     GlobalMeanBaseline,
     LagBaseline,
     LogWeekdayProfileBaseline,

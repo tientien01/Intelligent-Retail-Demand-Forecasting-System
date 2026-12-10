@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from favorita.models.basline import predict_lag
+from favorita.models.baseline import LagBaseline
 from favorita.pipeline import run_model_across_folds
 from favorita.validation.folds import build_validation_folds
 
@@ -36,7 +36,7 @@ def _lag_frames():
 
 
 def _prediction_for(train_df, valid_df, lag_days, h, store):
-    preds = np.asarray(predict_lag(train_df, valid_df, "sales", lag_days), dtype=float)
+    preds = np.asarray(LagBaseline(lag_days=lag_days).fit(train_df).predict(valid_df), dtype=float)
     assert len(preds) == len(valid_df)
     cutoff = train_df["date"].max()
     target = cutoff + pd.Timedelta(days=h)
