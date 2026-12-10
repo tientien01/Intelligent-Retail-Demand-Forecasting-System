@@ -16,9 +16,22 @@ from .contracts import BaseModel, unpack_model_dataset
 LIGHTGBM_DEFAULTS = {"deterministic": True, "force_row_wise": True}
 
 
+def _check_row_subsampling(params: dict[str, Any]) -> None:
+    """Reject row subsampling without a frequency: LightGBM would silently ignore it."""
+
+    fraction = params.get("subsample", params.get("bagging_fraction", 1.0))
+    frequency = params.get("subsample_freq", params.get("bagging_freq", 0))
+    if fraction < 1.0 and frequency <= 0:
+        raise ValueError(
+            "subsample/bagging_fraction < 1 needs subsample_freq (bagging_freq) > 0; "
+            "otherwise LightGBM ignores it."
+        )
+
+
 class LightGBMModel(BaseModel):
     def __init__(self, **params: Any):
         self.log_target = bool(params.pop("log_target", True))
+        _check_row_subsampling(params)
         self.params = {**LIGHTGBM_DEFAULTS, **params}
         self.model = LGBMRegressor(**self.params)
 
