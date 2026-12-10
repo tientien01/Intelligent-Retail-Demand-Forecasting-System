@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from favorita.validation.contracts import build_validation_folds
+from favorita.validation.folds import build_validation_folds
 
 HORIZON = 15
 BASE_PARAMS = {

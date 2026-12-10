@@ -13,7 +13,7 @@ from .config import ID_COLUMNS, PREDICTION_COLUMNS
 from .evaluation.metrics import ModelEvaluator
 from .models.contracts import ModelDataset
 from .models.factory import ModelFactory
-from .validation.contracts import get_fold_data
+from .validation.folds import get_fold_data
 
 
 def _build_dataset(

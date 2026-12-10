@@ -13,7 +13,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from favorita.validation.contracts import build_validation_folds
+from favorita.validation.folds import build_validation_folds
 
 HORIZON = 15
 N_CUTOFFS = 4

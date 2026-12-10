@@ -11,7 +11,7 @@ import pandas as pd
 import pytest
 from conftest import FAMILIES, STORES, changed_columns, perturb_after
 
-from favorita.validation.contracts import build_validation_folds
+from favorita.validation.folds import build_validation_folds
 
 HORIZON = 15
 N_CUTOFFS = 4

@@ -38,7 +38,7 @@ from favorita.evaluation.metrics import calculate_rmsle
 from favorita.experiments.r1_designs import BASELINES, load_raw, run_baselines
 from favorita.features.presets import build_fold_dataset
 from favorita.pipeline import add_horizon_day, run_fold
-from favorita.validation.contracts import build_validation_folds
+from favorita.validation.folds import build_validation_folds
 
 HORIZON = 15
 N_FOLDS = 5

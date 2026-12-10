@@ -9,7 +9,7 @@ import pandas as pd
 import pytest
 from conftest import SORT_COLS, align, changed_columns, mask_after_nan, perturb_after
 
-from favorita.validation.contracts import build_validation_folds
+from favorita.validation.folds import build_validation_folds
 
 HORIZON = 15
 SERIES = ["store_nbr", "family"]

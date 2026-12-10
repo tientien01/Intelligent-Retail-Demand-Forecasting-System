@@ -6,7 +6,7 @@ import pytest
 
 from favorita.models.basline import predict_lag
 from favorita.pipeline import run_model_across_folds
-from favorita.validation.contracts import build_validation_folds
+from favorita.validation.folds import build_validation_folds
 
 HORIZON = 15
 

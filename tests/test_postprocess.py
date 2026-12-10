@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from favorita.validation.contracts import build_validation_folds
+from favorita.validation.folds import build_validation_folds
 
 PRED_COLUMNS = [
     "fold_id", "model_name", "date", "store_nbr", "family",
