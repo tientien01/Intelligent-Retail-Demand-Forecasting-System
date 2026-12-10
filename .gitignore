@@ -3,6 +3,7 @@
 
 # Run outputs and trained models
 artifacts/models/
+artifacts/forecasts/
 artifacts/runs/
 artifacts/r1/
 artifacts/r3/
