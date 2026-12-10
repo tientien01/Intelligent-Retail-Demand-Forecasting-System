@@ -1,5 +1,7 @@
-from .feature_engineering import (
-    add_calendar_features,
+"""Feature-engineering entry points; the implementation lives in the submodules."""
+
+from .calendar import add_calendar_features
+from .presets import (
     build_common_features,
     build_deep_learning_features,
     build_fold_dataset,
