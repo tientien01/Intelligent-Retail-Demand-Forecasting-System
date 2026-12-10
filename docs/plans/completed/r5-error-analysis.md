@@ -4,7 +4,7 @@ Date: 2026-12-10
 
 ## Status
 
-Active
+Completed 2026-12-10
 
 ## Outcome
 
@@ -85,16 +85,20 @@ Steps (one commit each, after `uv run pytest -q` passes):
 
 ## Progress
 
-- [ ] 1. Plan
-- [ ] 2. Tests + module
-- [ ] 3. Notebook 04 + figures
-- [ ] 4. Skeptic review, plan completed
+- [x] 1. Plan (ec5ffc0)
+- [x] 2. Tests + module (371c24c): 16 new tests, 139 pass
+- [x] 3. Notebook 04 + figures (93aad23): fresh-kernel nbconvert run, 3 PNGs
+- [x] 4. Skeptic review (a6bad0e): numbers confirmed; low-volume example
+  re-picked (in the 1-10 bucket in every fold), two overstated sentences fixed
 
 ## Decisions
 
 - 2026-12-10 (auto): R5 before R6 — R6 needs R5's plots.
 - 2026-12-10 (auto): no SHAP — first item in SPEC's slip order; gain
   importance meets the acceptance check.
+- 2026-12-10 (auto): low-volume example = series in the 1-10 bucket in all
+  5 folds with RMSLE closest to the median — the Skeptic found the first pick
+  (store 50 AUTOMOTIVE) was 10-100 in 3 of 5 folds.
 - 2026-12-10 (auto): fixed volume-bucket edges instead of quantiles — the
   edges read as business units and need no fitting.
 
@@ -111,4 +115,20 @@ Steps (one commit each, after `uv run pytest -q` passes):
 
 ## Result
 
-(written at the end)
+Measured on 5 folds x 15 days (2017-06-02 -> 2017-08-15), model
+`lightgbm_G5_optuna` vs baseline `log_weekday_profile`; the Skeptic
+recomputed every number from the parquet files without the new module.
+
+- Overall: 0.3881 vs 0.4348 (mean of folds), 0.388 vs 0.437 pooled.
+- Volume drives error: the 1-10 units/day bucket is 22% of rows and 50% of
+  squared log error (RMSLE 0.587, bias -28%); >=100/day is 38% of rows, 10%.
+- Seasonal blind spot: SCHOOL AND OFFICE SUPPLIES forecast at ~25% of actual
+  volume (back-to-school), still 0.38 better than the baseline.
+- Horizon: 0.370 (days 1-2) -> 0.402 (day 12); lead over baseline 0.040-0.064
+  on every day.
+- Holidays 0.427 vs normal 0.387; 1,782 of 2,739 holiday rows are one date.
+- Gain: `sales_mean_7` 59%, sales-history features 97%.
+
+Limits: gain importance is from the full-train refit, not the fold models;
+no SHAP; holiday evidence rests mostly on 2017-08-11; no Event day in window.
+Follow-up: R6 README uses `docs/figures/r5_*.png` and the findings cell.
