@@ -7,7 +7,7 @@ pipeline does not need model-family-specific branches.
 
 from typing import Any
 
-from .basline import (
+from .baseline import (
     GlobalMeanBaseline,
     LagBaseline,
     LogWeekdayProfileBaseline,
@@ -16,7 +16,7 @@ from .basline import (
     StoreFamilyMeanBaseline,
 )
 from .contracts import BaseModel
-from .tree_based import CatBoostModel, XGBoostModel, LightGBMModel
+from .tree_based import LightGBMModel
 from .linear import RidgeModel
 
 class ModelRegistry:
@@ -41,9 +41,7 @@ class ModelRegistry:
 # Built-in adapters. A new model only needs an import and one registration
 # line here; the training and tracking pipeline remains unchanged.
 ModelRegistry.register("lightgbm", LightGBMModel)
-ModelRegistry.register("xgboost", XGBoostModel)
 ModelRegistry.register("ridge", RidgeModel)
-ModelRegistry.register("catboost", CatBoostModel)
 ModelRegistry.register("global_mean", GlobalMeanBaseline)
 ModelRegistry.register("naive", NaiveBaseline)
 ModelRegistry.register("lag_7", LagBaseline)

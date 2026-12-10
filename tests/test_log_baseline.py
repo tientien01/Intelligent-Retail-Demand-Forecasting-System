@@ -17,11 +17,10 @@ WEEKDAY_FACTORS = np.array([1.0, 1.2, 0.9, 1.1, 1.5, 2.5, 3.0])  # Mon..Sun
 
 
 def _predict(train_df, valid_df, target_col="sales"):
-    from favorita.models.basline import predict_log_weekday_profile
+    from favorita.models.baseline import LogWeekdayProfileBaseline
 
-    return np.asarray(
-        predict_log_weekday_profile(train_df, valid_df, target_col), dtype=float
-    )
+    model = LogWeekdayProfileBaseline(target_col=target_col).fit(train_df)
+    return np.asarray(model.predict(valid_df), dtype=float)
 
 
 def _series(store, family, dates, base, shift_days=LEVEL_DAYS, shift=2.0):
@@ -186,7 +185,7 @@ def test_log_weekday_profile_missing_weekday_gets_zero_profile():
 
 def test_log_weekday_profile_factory_fit_predict_lifecycle():
     # R3 review M1: registered in ModelRegistry and usable through BaselineModel fit/predict.
-    from favorita.models.basline import BaselineModel
+    from favorita.models.baseline import BaselineModel
     from favorita.models.factory import ModelFactory
 
     dates = pd.date_range("2017-01-02", periods=70, freq="D")

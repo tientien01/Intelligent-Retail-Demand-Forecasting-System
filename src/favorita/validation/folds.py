@@ -35,42 +35,6 @@ def build_validation_folds(df: pd.DataFrame, n_folds: int, horizon_days: int, ga
     return pd.DataFrame(fold_records)
 
 
-def build_fold_indices(
-    df,
-    fold_table
-) -> dict:
-    """
-    Build row indices for each validation fold.
-    """
-    fold_indices_dict = {}
-
-    dates = df[DATE_COL]
-
-    for _, fold in fold_table.iterrows():
-        fold_id = fold["fold_id"]
-
-        train_mask = (
-            (dates >= fold["train_start"]) & 
-            (dates <= fold["train_end"])
-        )
-
-        valid_mask = (
-            (dates >= fold["valid_start"]) &
-            (dates <= fold["valid_end"])
-        )
-
-        train_indices = df.index[train_mask].to_numpy()
-        valid_indices = df.index[valid_mask].to_numpy()
-
-        fold_indices_dict[fold_id] = {
-            "train": train_indices,
-            "valid": valid_indices
-        }
-
-    return fold_indices_dict
-
-
-
 def get_fold_masks(df: pd.DataFrame, fold_id: int, fold_table: pd.DataFrame):
     fold = fold_table[fold_table["fold_id"] == fold_id].iloc[0]
     dates = df[DATE_COL]

@@ -11,7 +11,7 @@ import pytest
 from conftest import SORT_COLS, align, changed_columns, perturb_after
 
 from favorita.features import build_fold_features
-from favorita.validation.contracts import build_validation_folds
+from favorita.validation.folds import build_validation_folds
 
 HORIZON_DAYS = 15
 DESIGNS = ["long_lag", "direct"]

@@ -57,7 +57,7 @@ from favorita.experiments.r3_results import (
     rmsle_by_horizon,
 )
 from favorita.models.postprocess import choose_zero_window, log_average, zero_recent_sales
-from favorita.validation.contracts import build_validation_folds
+from favorita.validation.folds import build_validation_folds
 
 G6_COLUMNS = ["sales_ly", "sales_ly_mean_7", "family_mean_28", "store_mean_28"]
 TIE = 0.002

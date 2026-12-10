@@ -13,7 +13,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from favorita.validation.contracts import build_validation_folds
+from favorita.validation.folds import build_validation_folds
 
 HORIZON = 15
 N_CUTOFFS = 4
@@ -49,7 +49,7 @@ def _design_b_fold(data, stores_df=None):
 # SPEC R3 "Same target transform": log_target defaults to True in all adapters;
 # plan Interface contract > Models (every non-baseline family in the registry)
 def test_every_non_baseline_family_defaults_to_log_target():
-    from favorita.models.basline import BaselineModel
+    from favorita.models.baseline import BaselineModel
     from favorita.models.factory import ModelFactory, ModelRegistry
 
     families = [

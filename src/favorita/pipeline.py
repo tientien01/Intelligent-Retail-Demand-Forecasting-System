@@ -13,7 +13,7 @@ from .config import ID_COLUMNS, PREDICTION_COLUMNS
 from .evaluation.metrics import ModelEvaluator
 from .models.contracts import ModelDataset
 from .models.factory import ModelFactory
-from .validation.contracts import get_fold_data
+from .validation.folds import get_fold_data
 
 
 def _build_dataset(
@@ -265,66 +265,3 @@ def run_model_selection(
             config_snapshot,
         )
         return result
-
-
-# def run_baseline_fold(
-#     fold_id,
-#     train_fold_df,
-#     valid_fold_df,
-#     target_col,
-#     baseline_name,
-#     seasonal_window=4,
-# ):
-#     """Compatibility wrapper; baselines now use the shared model contract."""
-
-#     params = {"target_col": target_col}
-#     if baseline_name == "seasonal_average":
-#         params["seasonal_window"] = seasonal_window
-#     if baseline_name in {"lag_7", "lag_14", "lag_28"}:
-#         params["lag_days"] = int(baseline_name.split("_")[1])
-
-#     _, prediction_df, metrics_df = run_fold(
-#         fold_id=fold_id,
-#         train_fold_df=train_fold_df,
-#         valid_fold_df=valid_fold_df,
-#         feature_columns=[
-#             column for column in train_fold_df.columns if column != target_col
-#         ],
-#         target_col=target_col,
-#         model_config={
-#             "model_name": baseline_name,
-#             "model_family": "baseline",
-#             "params": params,
-#         },
-#     )
-#     return prediction_df, metrics_df, None
-
-
-# def run_baseline_across_folds(
-#     df,
-#     fold_table,
-#     target_col,
-#     baseline_name,
-#     seasonal_window=4,
-# ):
-#     """Compatibility wrapper for existing notebooks and callers."""
-
-#     params = {"target_col": target_col}
-#     if baseline_name == "seasonal_average":
-#         params["seasonal_window"] = seasonal_window
-#     if baseline_name in {"lag_7", "lag_14", "lag_28"}:
-#         params["lag_days"] = int(baseline_name.split("_")[1])
-
-#     feature_columns = [column for column in df.columns if column != target_col]
-#     prediction_df, metrics_df = run_model_across_folds(
-#         df=df,
-#         fold_table=fold_table,
-#         feature_columns=feature_columns,
-#         target_col=target_col,
-#         model_config={
-#             "model_name": baseline_name,
-#             "model_family": "baseline",
-#             "params": params,
-#         },
-#     )
-#     return prediction_df, metrics_df

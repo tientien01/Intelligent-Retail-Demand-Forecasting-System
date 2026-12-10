@@ -27,8 +27,6 @@ cachetools==7.3.6
     # via
     #   mlflow-skinny
     #   mlflow-tracing
-catboost==1.2.10
-    # via favorita
 certifi==2026.11.20
     # via
     #   databricks-sdk
@@ -96,8 +94,6 @@ graphql-core==3.2.14
     #   graphql-relay
 graphql-relay==3.2.0
     # via graphene
-graphviz==0.21
-    # via catboost
 gunicorn==26.2.0 ; sys_platform != 'win32'
     # via mlflow
 h11==0.16.0
@@ -135,7 +131,6 @@ markupsafe==3.0.4
     #   werkzeug
 matplotlib==3.11.2
     # via
-    #   catboost
     #   favorita
     #   mlflow
     #   seaborn
@@ -157,7 +152,6 @@ narwhals==2.31.0
     #   scikit-learn
 numpy==2.5.5
     # via
-    #   catboost
     #   contourpy
     #   favorita
     #   formulaic
@@ -172,9 +166,6 @@ numpy==2.5.5
     #   seaborn
     #   skops
     #   statsmodels
-    #   xgboost
-nvidia-nccl-cu13==2.32.7 ; sys_platform == 'linux'
-    # via xgboost
 opentelemetry-api==1.46.1
     # via
     #   fastapi
@@ -206,7 +197,6 @@ packaging==26.4
     #   statsmodels
 pandas==3.1.2
     # via
-    #   catboost
     #   favorita
     #   formulaic
     #   mlflow
@@ -217,9 +207,7 @@ patsy==1.0.3
 pillow==13.0.0
     # via matplotlib
 plotly==7.2.0
-    # via
-    #   catboost
-    #   favorita
+    # via favorita
 prettytable==3.19.0
     # via skops
 propcache==0.5.4
@@ -277,18 +265,14 @@ scikit-learn==1.10.0
     #   skops
 scipy==1.18.1
     # via
-    #   catboost
     #   formulaic
     #   lightgbm
     #   mlflow
     #   scikit-learn
     #   skops
     #   statsmodels
-    #   xgboost
 seaborn==0.13.2
     # via favorita
-six==1.17.0
-    # via catboost
 skops==0.16.0
     # via mlflow
 smmap==5.0.3
@@ -352,8 +336,6 @@ werkzeug==3.1.9
     #   flask-cors
 wrapt==2.5.2
     # via formulaic
-xgboost==3.4.1
-    # via favorita
 yarl==1.25.1
     # via aiohttp
 zipp==4.1.2

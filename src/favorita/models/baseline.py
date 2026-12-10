@@ -1,5 +1,7 @@
-"""
-Hand-written baseline forecasters.
+"""Hand-written baseline forecasters.
+
+The public API is the ``*Baseline`` classes, created through ``ModelFactory``;
+the ``_predict_*`` functions are their implementation.
 """
 
 
@@ -10,7 +12,7 @@ from .contracts import BaseModel, ModelDataset
 
 
 # Every validation row gets mean(sales) from training.
-def predict_global_mean(
+def _predict_global_mean(
     train_df,
     valid_df,
     target_col,
@@ -29,7 +31,7 @@ def predict_global_mean(
 
 
 # Use the last known value of each (store_nbr, family).
-def predict_naive(
+def _predict_naive(
     train_df,
     valid_df,
     target_col,
@@ -93,7 +95,7 @@ def predict_naive(
     return baseline_prediction_arr
 
 
-def predict_lag(
+def _predict_lag(
     train_df,
     valid_df,
     target_col,
@@ -194,7 +196,7 @@ def predict_lag(
     return baseline_prediction_arr
 
 
-def predict_store_family_mean(
+def _predict_store_family_mean(
     train_df,
     valid_df,
     target_col,
@@ -254,7 +256,7 @@ def predict_store_family_mean(
 
 
 # For each (store_nbr, family, weekday), average up to SEASONAL_WINDOW most recent training observations.
-def predict_seasonal_average(
+def _predict_seasonal_average(
     train_df,
     valid_df,
     target_col,
@@ -373,7 +375,7 @@ def predict_seasonal_average(
 # Recent log1p level plus a weekday profile in log1p space, mapped back with expm1.
 # cutoff = last training date; level = mean log1p over cutoff-13..cutoff;
 # profile[dow] = mean log1p of that weekday minus mean log1p over cutoff-55..cutoff.
-def predict_log_weekday_profile(
+def _predict_log_weekday_profile(
     train_df,
     valid_df,
     target_col,
@@ -482,12 +484,12 @@ class BaselineModel(BaseModel):
 
 class GlobalMeanBaseline(BaselineModel):
     def _predict(self, train_df, valid_df):
-        return predict_global_mean(train_df, valid_df, self.target_col)
+        return _predict_global_mean(train_df, valid_df, self.target_col)
 
 
 class NaiveBaseline(BaselineModel):
     def _predict(self, train_df, valid_df):
-        return predict_naive(train_df, valid_df, self.target_col)
+        return _predict_naive(train_df, valid_df, self.target_col)
 
 
 class LagBaseline(BaselineModel):
@@ -498,7 +500,7 @@ class LagBaseline(BaselineModel):
         self.lag_days = int(lag_days)
 
     def _predict(self, train_df, valid_df):
-        return predict_lag(
+        return _predict_lag(
             train_df,
             valid_df,
             self.target_col,
@@ -515,7 +517,7 @@ class SeasonalAverageBaseline(BaselineModel):
         self.seasonal_window = int(seasonal_window)
 
     def _predict(self, train_df, valid_df):
-        predictions, _ = predict_seasonal_average(
+        predictions, _ = _predict_seasonal_average(
             train_df,
             valid_df,
             self.target_col,
@@ -532,12 +534,12 @@ class SeasonalAverageBaseline(BaselineModel):
 
 class LogWeekdayProfileBaseline(BaselineModel):
     def _predict(self, train_df, valid_df):
-        return predict_log_weekday_profile(train_df, valid_df, self.target_col)
+        return _predict_log_weekday_profile(train_df, valid_df, self.target_col)
 
 
 class StoreFamilyMeanBaseline(BaselineModel):
     def _predict(self, train_df, valid_df):
-        predictions, _ = predict_store_family_mean(
+        predictions, _ = _predict_store_family_mean(
             train_df,
             valid_df,
             self.target_col,
