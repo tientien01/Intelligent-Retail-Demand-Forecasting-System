@@ -5,6 +5,11 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
+from .grid import daily_series, to_daily_grid
+
+# holidays_events.csv types that mean "the day off was taken on this date".
+HOLIDAY_TYPES = ("Holiday", "Transfer", "Bridge", "Additional")
+
 
 def add_store_features(df: pd.DataFrame, stores_df: pd.DataFrame | None) -> pd.DataFrame:
     if stores_df is None:
@@ -14,11 +19,34 @@ def add_store_features(df: pd.DataFrame, stores_df: pd.DataFrame | None) -> pd.D
     return df.merge(stores, on="store_nbr", how="left", validate="many_to_one")
 
 
+def _locale_flag(keys: pd.DataFrame, rows: pd.DataFrame, locale: str, key: str | None) -> np.ndarray:
+    """1 where a ``rows`` entry of ``locale`` applies to the (date, city, state) row."""
+
+    events = rows.loc[rows["locale"] == locale]
+    if events.empty:
+        return np.zeros(len(keys), dtype="int8")
+    if key is None:
+        return keys["date"].isin(events["date"]).to_numpy().astype("int8")
+    if key not in keys.columns:
+        return np.zeros(len(keys), dtype="int8")
+    lookup = pd.MultiIndex.from_frame(events[["date", "locale_name"]].drop_duplicates())
+    mine = pd.MultiIndex.from_arrays([keys["date"], keys[key].astype(object)])
+    return mine.isin(lookup).astype("int8")
+
+
 def add_holiday_features(
     df: pd.DataFrame,
     holidays_df: pd.DataFrame | None,
 ) -> pd.DataFrame:
-    """Attach national, regional, and local holiday indicators."""
+    """Attach holiday and event indicators for each row's date and store location.
+
+    - ``transferred == True`` rows are dropped (the day was not celebrated);
+      ``Work Day`` rows are ignored.
+    - ``Holiday``, ``Transfer``, ``Bridge``, ``Additional`` count as holidays;
+      ``Event`` rows set ``is_event`` only.
+    - Regional holidays apply where the row's ``state`` equals ``locale_name``,
+      local holidays where its ``city`` does.
+    """
 
     data = df.copy()
     if holidays_df is None:
@@ -26,59 +54,64 @@ def add_holiday_features(
 
     holidays = holidays_df.copy()
     holidays["date"] = pd.to_datetime(holidays["date"])
-    holiday_type_column = "type" if "type" in holidays.columns else "holiday_type"
-    if holiday_type_column in holidays.columns:
-        holidays = holidays[holidays[holiday_type_column] != "Work Day"].copy()
-    if holidays.empty:
-        return data
+    if "holiday_type" in holidays.columns and "type" not in holidays.columns:
+        holidays = holidays.rename(columns={"holiday_type": "type"})
+    if "transferred" in holidays.columns:
+        transferred = holidays["transferred"].astype(str).str.lower().isin(["true", "1"])
+        holidays = holidays.loc[~transferred]
+    holidays = holidays.loc[holidays["type"] != "Work Day"]
+    day_off = holidays.loc[holidays["type"].isin(HOLIDAY_TYPES)]
+    events = holidays.loc[holidays["type"] == "Event"]
 
-    holidays = holidays.rename(columns={holiday_type_column: "holiday_type"})
-    event_dates = holidays[["date"]].drop_duplicates()
-    data = data.merge(
-        event_dates.assign(is_holiday=1),
-        on="date",
-        how="left",
-        validate="many_to_one",
-    )
-    data["is_holiday"] = data["is_holiday"].fillna(0).astype("int8")
+    data["date"] = pd.to_datetime(data["date"])
+    key_cols = ["date"] + [c for c in ("city", "state") if c in data.columns]
+    keys = data[key_cols].drop_duplicates().reset_index(drop=True)
 
-    for locale, key in [("National", None), ("Regional", "state"), ("Local", "city")]:
-        events = holidays[holidays["locale"] == locale].copy()
-        if key is None:
-            events = events[["date"]].drop_duplicates().assign(**{f"is_{locale.lower()}_holiday": 1})
-            data = data.merge(events, on="date", how="left", validate="many_to_one")
-        elif key in data.columns and "locale_name" in events.columns:
-            events = events[["date", "locale_name"]].drop_duplicates()
-            events[f"is_{locale.lower()}_holiday"] = 1
-            data = data.merge(
-                events,
-                left_on=["date", key],
-                right_on=["date", "locale_name"],
-                how="left",
-                validate="many_to_one",
-            ).drop(columns="locale_name")
-        column = f"is_{locale.lower()}_holiday"
-        if column not in data.columns:
-            data[column] = 0
-        data[column] = data[column].fillna(0).astype("int8")
+    keys["is_national_holiday"] = _locale_flag(keys, day_off, "National", None)
+    keys["is_regional_holiday"] = _locale_flag(keys, day_off, "Regional", "state")
+    keys["is_local_holiday"] = _locale_flag(keys, day_off, "Local", "city")
+    keys["is_holiday"] = (
+        keys[["is_national_holiday", "is_regional_holiday", "is_local_holiday"]].max(axis=1)
+    ).astype("int8")
+    keys["is_event"] = np.maximum.reduce(
+        [
+            _locale_flag(keys, events, "National", None),
+            _locale_flag(keys, events, "Regional", "state"),
+            _locale_flag(keys, events, "Local", "city"),
+        ]
+    ).astype("int8")
 
-    data["holiday_x_onpromotion"] = data["is_holiday"] * data["onpromotion"]
+    # Distance to the nearest holiday date of any locale (dates are known in advance).
+    holiday_days = np.sort(day_off["date"].drop_duplicates().to_numpy().astype("datetime64[D]").astype("int64"))
+    row_days = keys["date"].to_numpy().astype("datetime64[D]").astype("int64")
+    if len(holiday_days):
+        pos = np.searchsorted(holiday_days, row_days)
+        after = holiday_days[np.clip(pos, 0, len(holiday_days) - 1)]
+        before = holiday_days[np.clip(pos - 1, 0, len(holiday_days) - 1)]
+        keys["days_to_holiday"] = np.minimum(np.abs(after - row_days), np.abs(row_days - before)).astype(
+            "float32"
+        )
+    else:
+        keys["days_to_holiday"] = np.float32(np.nan)
 
-    holiday_dates = np.sort(holidays["date"].drop_duplicates().to_numpy())
-    unique_dates = pd.DataFrame({"date": data["date"].drop_duplicates()})
-    unique_dates["days_to_holiday"] = unique_dates["date"].map(
-        lambda value: int(np.min(np.abs(holiday_dates - np.datetime64(value)).astype("timedelta64[D]").astype(int)))
-    )
-    return data.merge(unique_dates, on="date", how="left", validate="many_to_one")
+    data = data.merge(keys, on=key_cols, how="left", validate="many_to_one")
+    if "onpromotion" in data.columns:
+        data["holiday_x_onpromotion"] = data["is_holiday"] * data["onpromotion"]
+    return data
 
 
-def add_oil_features(df: pd.DataFrame, oil_df: pd.DataFrame | None) -> pd.DataFrame:
-    """Create oil features before joining them to the panel.
+def add_oil_features(
+    df: pd.DataFrame,
+    oil_df: pd.DataFrame | None,
+    cutoff=None,
+) -> pd.DataFrame:
+    """Attach oil price features computed on a daily, forward-filled calendar.
 
-    The current oil value is allowed because Favorita provides ``dcoilwtico``
-    for the test dates. Forward fill only uses earlier observations; backward
-    fill is deliberately avoided because it would copy future values into the
-    past.
+    Oil is reindexed to every calendar day and forward-filled before any lag
+    or rolling stat, so a Saturday gets Friday's price. With ``cutoff``,
+    prices dated after ``cutoff`` are replaced by the last price on or before
+    ``cutoff``. Forward fill only; backward fill would copy future prices
+    into the past.
     """
 
     data = df.copy()
@@ -87,48 +120,49 @@ def add_oil_features(df: pd.DataFrame, oil_df: pd.DataFrame | None) -> pd.DataFr
 
     oil = oil_df[["date", "dcoilwtico"]].copy()
     oil["date"] = pd.to_datetime(oil["date"])
-    oil = oil.drop_duplicates("date").sort_values("date")
-    # Forward fill uses only information from earlier dates. Do not use bfill:
-    # it would copy a future oil value into an earlier missing date.
-    oil["dcoilwtico"] = oil["dcoilwtico"].ffill()
-    oil["oil_lag_1"] = oil["dcoilwtico"].shift(1)
-    oil["oil_lag_7"] = oil["dcoilwtico"].shift(7)
-    oil["oil_change_1"] = oil["dcoilwtico"].diff()
-    oil["oil_roll_mean_7"] = oil["dcoilwtico"].rolling(7, min_periods=1).mean()
-    oil["oil_roll_mean_28"] = oil["dcoilwtico"].rolling(28, min_periods=1).mean()
+    if cutoff is not None:
+        oil = oil.loc[oil["date"] <= pd.Timestamp(cutoff)]
 
-    safe_columns = [
-        "date",
-        "dcoilwtico",
-        "oil_lag_1",
-        "oil_lag_7",
-        "oil_change_1",
-        "oil_roll_mean_7",
-        "oil_roll_mean_28",
-    ]
-    return data.merge(oil[safe_columns], on="date", how="left", validate="many_to_one")
+    data["date"] = pd.to_datetime(data["date"])
+    start = min(oil["date"].min(), data["date"].min()) if len(oil) else data["date"].min()
+    end = max(oil["date"].max(), data["date"].max()) if len(oil) else data["date"].max()
+    price = pd.Series(daily_series(oil, "dcoilwtico", start, end), index=pd.date_range(start, end, freq="D"))
+
+    daily = pd.DataFrame({"date": price.index, "dcoilwtico": price.to_numpy()})
+    daily["oil_lag_1"] = price.shift(1).to_numpy()
+    daily["oil_lag_7"] = price.shift(7).to_numpy()
+    daily["oil_change_1"] = price.diff().to_numpy()
+    daily["oil_roll_mean_7"] = price.rolling(7, min_periods=1).mean().to_numpy()
+    daily["oil_roll_mean_28"] = price.rolling(28, min_periods=1).mean().to_numpy()
+    return data.merge(daily, on="date", how="left", validate="many_to_one")
 
 
 def add_transaction_features(
     df: pd.DataFrame,
     transactions_df: pd.DataFrame | None,
 ) -> pd.DataFrame:
-    """Attach historical transaction features, excluding same-day values."""
+    """Attach historical store transactions, excluding same-day values.
+
+    Lags and rolling windows count calendar days: each store is reindexed to
+    a daily grid first, so a closed day is a missing day, not a skipped one.
+    """
 
     data = df.copy()
     if transactions_df is None or "transactions" not in transactions_df.columns:
         return data
 
-    transactions = (
-        transactions_df.groupby(["date", "store_nbr"], as_index=False)["transactions"]
-        .sum()
-        .sort_values(["store_nbr", "date"])
-    )
-    grouped = transactions.groupby("store_nbr", sort=False)["transactions"]
-    transactions["transactions_lag_1"] = grouped.shift(1)
-    transactions["transactions_lag_7"] = grouped.shift(7)
-    transactions["transactions_roll_mean_7"] = grouped.transform(
+    transactions = transactions_df.groupby(["date", "store_nbr"], as_index=False)["transactions"].sum()
+    transactions["date"] = pd.to_datetime(transactions["date"])
+    data["date"] = pd.to_datetime(data["date"])
+    end = max(transactions["date"].max(), data["date"].max())
+    grid = to_daily_grid(transactions, keys=["store_nbr"], value_cols=["transactions"], end=end)
+    grid = grid.sort_values(["store_nbr", "date"]).reset_index(drop=True)
+
+    grouped = grid.groupby("store_nbr", sort=False)["transactions"]
+    grid["transactions_lag_1"] = grouped.shift(1)
+    grid["transactions_lag_7"] = grouped.shift(7)
+    grid["transactions_roll_mean_7"] = grouped.transform(
         lambda values: values.shift(1).rolling(7, min_periods=1).mean()
     )
     keep = ["date", "store_nbr", "transactions_lag_1", "transactions_lag_7", "transactions_roll_mean_7"]
-    return data.merge(transactions[keep], on=["date", "store_nbr"], how="left", validate="many_to_one")
+    return data.merge(grid[keep], on=["date", "store_nbr"], how="left", validate="many_to_one")

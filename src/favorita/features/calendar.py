@@ -21,11 +21,12 @@ def add_calendar_features(
     data["year"] = date.dt.year.astype("int16")
     data["month"] = date.dt.month.astype("int8")
     data["day"] = date.dt.day.astype("int8")
-    data["dayofweek"] = date.dt.dayofweek.astype("int8")
-    data["dayofyear"] = date.dt.dayofyear.astype("int16")
+    data["dayofweek"] = date.dt.day_of_week.astype("int8")
+    data["dayofyear"] = date.dt.day_of_year.astype("int16")
     data["weekofyear"] = date.dt.isocalendar().week.astype("int16")
     data["is_weekend"] = (data["dayofweek"] >= 5).astype("int8")
-    data["is_payday"] = date.dt.day.isin([15, 31]).astype("int8")
+    # Public-sector wages are paid on the 15th and on the last day of the month.
+    data["is_payday"] = ((date.dt.day == 15) | date.dt.is_month_end).astype("int8")
 
     data["sin_dayofweek"] = np.sin(2 * np.pi * data["dayofweek"] / 7)
     data["cos_dayofweek"] = np.cos(2 * np.pi * data["dayofweek"] / 7)
