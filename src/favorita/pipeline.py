@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import gc
 import time
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping
 
 import numpy as np
 import pandas as pd
@@ -109,16 +109,26 @@ def run_model_across_folds(
     feature_columns: list[str],
     target_col: str,
     model_config: Mapping[str, Any],
+    fold_data_fn: Callable[[pd.Series], tuple[pd.DataFrame, pd.DataFrame]] | None = None,
 ):
-    """Run the same model contract independently on every fold."""
+    """Run the same model contract independently on every fold.
+
+    ``fold_data_fn(fold_row) -> (train_df, valid_df)`` replaces the default
+    date slicing of ``df`` (``get_fold_data``), e.g. to build leakage-free
+    features per fold. The prediction table carries ``horizon_day`` =
+    ``(date - train_end).days``.
+    """
 
     prediction_list = []
     metrics_list = []
     total_folds = len(fold_table)
 
-    for fold_id in fold_table["fold_id"]:
-        fold_id = int(fold_id)
-        train_fold_df, valid_fold_df = get_fold_data(df, fold_id, fold_table)
+    for _, fold_row in fold_table.iterrows():
+        fold_id = int(fold_row["fold_id"])
+        if fold_data_fn is None:
+            train_fold_df, valid_fold_df = get_fold_data(df, fold_id, fold_table)
+        else:
+            train_fold_df, valid_fold_df = fold_data_fn(fold_row)
         _, prediction_df, fold_metrics_df = run_fold(
             fold_id=fold_id,
             train_fold_df=train_fold_df,
@@ -127,6 +137,10 @@ def run_model_across_folds(
             target_col=target_col,
             model_config=model_config,
         )
+        train_end = pd.Timestamp(fold_row["train_end"])
+        prediction_df["horizon_day"] = (
+            pd.to_datetime(prediction_df["date"]) - train_end
+        ).dt.days.astype("int16")
         prediction_list.append(prediction_df)
         metrics_list.append(fold_metrics_df)
         print(f"{model_config['model_name']} | Fold {fold_id}/{total_folds} completed.")

@@ -133,9 +133,16 @@ def predict_lag(
     # Target source date
     # --------------------------------------------------------
 
+    # With cutoff = last training date and h = (date - cutoff).days, read the
+    # latest same-phase value on or before the cutoff:
+    # source = date - lag_days * ceil(h / lag_days). For h <= lag_days this is
+    # the plain lag; beyond it, e.g. lag_7 on day 10, it is date - 14.
+    cutoff = train_work["date"].max()
+    horizon = (valid_work["date"] - cutoff).dt.days.clip(lower=1)
+    periods = np.ceil(horizon / lag_days).astype("int64")
     valid_work["source_date"] = (
         valid_work["date"]
-        - pd.Timedelta(days=lag_days)
+        - pd.to_timedelta(periods * lag_days, unit="D")
     )
 
     # --------------------------------------------------------
