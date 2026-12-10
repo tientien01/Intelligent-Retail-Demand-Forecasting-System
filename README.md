@@ -8,8 +8,9 @@ Daily sales forecasting for **Corporación Favorita**, a grocery chain in Ecuado
 
 ## Results
 
-Every number below comes from one run: `notebooks/03_model_selection.ipynb`, which calls
-`favorita.experiments.r3_results` and writes `artifacts/r3/summary.csv`. Scores are mean RMSLE over 5
+Every number below comes from `notebooks/03_model_selection.ipynb`, which calls
+`favorita.experiments.r3_results` (model comparison, `artifacts/r3/summary.csv`) and
+`favorita.experiments.r4_ablation` (improvements from v1, `artifacts/r4/ablation.csv`). Scores are mean RMSLE over 5
 rolling-origin folds (15-day forecast windows from 2017-06-02 to 2017-08-15), 26,730 rows per fold
 (1,782 series × 15 days), with every model scored on the same rows. "vs. baseline" is the change
 against the best of the 8 baselines, the log weekday profile.
@@ -56,6 +57,39 @@ Findings:
 - Error rises from about 0.375 on day 1 to about 0.40 on days 11–15 (not strictly every day), as an honest
   15-day forecast should.
 
+### Measured improvement from v1 (R4)
+
+Starting from v1, each step changes one thing and is compared with the last kept step on the same 5 folds
+and rows (`favorita.experiments.r4_ablation`, `artifacts/r4/ablation.csv`). Every free choice (the zero
+window N, the Optuna parameters) was made on folds 1–4 only; fold 5 (2017-08-01 → 08-15) is the holdout. A
+step is kept when its mean RMSLE drops by more than 0.002 **and** its fold-5 RMSLE does not rise.
+
+| Step | RMSLE | Std | Fold 5 (holdout) | vs. v1 | vs. baseline | Kept |
+|---|---:|---:|---:|---:|---:|:---:|
+| Reference: design A (long lags) | 0.4029 | 0.0220 | 0.4067 | +0.0105 | −7.3% | – |
+| 1. Design B, G5 (v1) | 0.3924 | 0.0089 | 0.4065 | – | −9.8% | ✓ |
+| 2. Zero-sales rule (N = 28 days) | 0.3934 | 0.0111 | 0.4117 | +0.0010 | −9.5% | ✗ |
+| 3. G6 encodings (last-year sales, family and store means) | 0.3916 | 0.0103 | 0.4058 | −0.0007 | −9.9% | ✗ |
+| **4. Optuna-tuned LightGBM (G5)** | **0.3880** | **0.0102** | **0.4019** | **−0.0044** | **−10.8%** | ✓ |
+| 5. Ridge + LightGBM, average in log space | 0.4008 | 0.0220 | 0.4367 | +0.0085 | −7.8% | ✗ |
+
+- **Tuning is the only step that pays**, and only a little: −0.0044 on the mean, better on every fold, and
+  −0.0046 on the holdout fold that the search never saw. The gain is smaller than the spread across folds
+  (std ≈ 0.009). Optuna ran 23 trials before its 45-minute cap; the parameters are in
+  `artifacts/r4/best_params.json`.
+- **The zero-sales rule** changes folds 1–4 by at most 0.0001, because v1 already predicts close to 0 for
+  series with 4 weeks of zero sales. In fold 5, 8 of those series sold again, and a hard 0 costs more under
+  RMSLE than it saves.
+- **G6 encodings** move the score by less than the tie band: the existing history features already carry
+  that signal.
+- **Averaging with Ridge** hurts on every fold, most on fold 5, where Ridge itself is weak (0.494).
+
+**Final model:** LightGBM on design B with the 48 G5 features and the tuned parameters, RMSLE **0.388**
+(5 folds × 15 days, 2017-06-02 → 2017-08-15), 10.8% better than the log weekday profile baseline.
+
+Reproduce: `uv run python -m favorita.experiments.r4_ablation` (about 55 minutes, mostly Optuna; needs
+`artifacts/r3` from the R3 run).
+
 ### How the validation works
 
 - For each fold, sales, transactions and oil prices dated after the cutoff (`train_end`) are hidden before
@@ -81,7 +115,7 @@ An earlier version of this README reported RMSLE **0.377** for LightGBM. Those f
 full panel and the folds were sliced afterwards, so inside a 15-day window `sales_lag_1`, the rolling
 statistics and the transaction lags read actual values from earlier days of the same window. The score
 measured one-day-ahead accuracy, and its error did not grow with the horizon. The fix hides everything
-after the cutoff before features are built, and a regression test guards it. The honest score is 0.392, 9.8% better than the best simple baseline.
+after the cutoff before features are built, and a regression test guards it. The honest score is 0.392, 9.8% better than the best simple baseline, and 0.388 (10.8%) after tuning.
 
 Limits: scores are offline validation only; no Kaggle leaderboard score is reported. Notebooks 02 still
 use the old, leaky feature builders and are kept only as a record of the exploration.
@@ -107,7 +141,7 @@ notebooks/
   01_data_exploration_and_EDA.ipynb exploratory analysis
   02_feature_linear_model.ipynb     feature ablation with Ridge
   02_feature_tree_based_model.ipynb feature ablation with LightGBM
-  03_model_selection.ipynb          baselines, validation contract, model selection
+  03_model_selection.ipynb          baselines, validation contract, model selection, R4 ablation
 src/favorita/
   data/         loading and schema checks
   features/     calendar, history (lags/rolling), external, presets
