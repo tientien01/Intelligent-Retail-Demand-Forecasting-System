@@ -21,6 +21,9 @@ dependencies = [
     "uvicorn>=0.56.0",
 ]
 
+[project.scripts]
+favorita = "favorita.cli:main"
+
 [dependency-groups]
 dev = [
     "pytest>=9.0.3",
