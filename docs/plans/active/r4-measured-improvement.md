@@ -187,8 +187,51 @@ Key = `(fold_id, date, store_nbr, family)`.
 
 ## Progress
 
-- [ ] 0. Branch
-- [ ] 1. Contracts and red tests
+Handoff note (2026-12-10, session paused for token budget):
+
+- Branch `feat/r4-measured-improvement` (from `feat/r3-honest-results`);
+  plan committed as 6fc55d0. Baseline before R4: 58 tests pass.
+- Red tests written, NOT committed (commit only when green):
+  `tests/test_postprocess.py`, `tests/test_g6_encodings.py`,
+  `tests/test_tuning.py`, `tests/test_r4_ablation.py` (27 new, all red for
+  missing code; the Optuna one fails on the real string-metrics bug).
+- At pause, two Builder subagents were running in parallel, results
+  unknown: Builder A → `models/postprocess.py`,
+  `experiments/r4_ablation.py`; Builder B → G6 in `features/direct.py` and
+  `presets.py` (`encodings=True`), `tuning/optuna_runner.py` +
+  `tune_lightgbm`. On resume: `git status` and `uv run pytest -q` show
+  how far they got; finish whatever is red against the Contracts.
+- Update: Builder B finished (G6 in `direct.py`/`presets.py`,
+  `tune_lightgbm` + `default_lightgbm_space`, `run_optuna_study` fix;
+  non-numeric fields go to `log_params`). pytest then: 79 passed, 6 failed,
+  all `ModuleNotFoundError: favorita.experiments.r4_ablation` (Builder A's
+  module, still running). Not measured: G6 memory/runtime on real data.
+- Update: Builder A finished (`models/postprocess.py`,
+  `experiments/r4_ablation.py`). Lead verified `uv run pytest -q` → 85
+  passed; phases 1–3 committed. Quick smoke (2 folds, n-trials 2) ran end
+  to end in 39 s (after r3 `--quick` 86 s); outputs in the scratchpad only.
+  Smoke numbers are not results (2 folds, 100 trees).
+- OPEN (fix before the full run): in the smoke run v1 was "not kept" vs
+  design A, so later steps chained from A. SPEC R4 defines improvement vs
+  v1. Lead plan: design A row is shown for reference only; the chain and
+  `kept` logic start at v1 (`lightgbm_G5`). Needs a test change in
+  `tests/test_r4_ablation.py` + runner change.
+- Runner extras (Builder A): own `_build_direct` wrapper calling
+  `build_fold_dataset(..., encodings=True)`; raises if R3 folds, windows or
+  `n_cutoffs` differ; names `lightgbm_G6`, `lightgbm_{G5|G6}_optuna`,
+  `ensemble_ridge_G5_<base>`, `_zero{N}` suffix when the rule is kept.
+- Do not stage `notebooks/01_*` or `notebooks/02_*` (unrelated local edits;
+  02 is only a kernel-name change).
+- Next after green: commit phases 1–3 (`feat(postprocess)`,
+  `feat(features)`, `fix(tuning)`, `feat(experiments)`), smoke run
+  (r3_results `--quick --out <scratch>/r3q`, then r4_ablation `--quick
+  --r3-dir <scratch>/r3q --n-trials 2`), then the full run
+  `uv run python -m favorita.experiments.r4_ablation` (needs
+  `artifacts/r3` from the full R3 run; Optuna capped at 30 trials / 45 min),
+  checkpoint report to the user, then phases 7–8.
+
+- [x] 0. Branch
+- [ ] 1. Contracts and red tests (tests written, uncommitted)
 - [ ] 2. Zero-sales rule (step 2)
 - [ ] 3. R4 runner with steps 1–2 → checkpoint
 - [ ] 4. Ensemble (step 5)
@@ -213,6 +256,25 @@ Key = `(fold_id, date, store_nbr, family)`.
 
 ## Needs your input
 
+- 2026-12-10 (auto, Builder B): G6 values read from the masked sales
+  matrix; days before the panel start → NaN; `sales_ly_mean_7` = mean of
+  observed days only (NaN if none); assertion `horizon < 361` guarantees
+  last-year days fall before the cutoff.
+- 2026-12-10 (auto, Builder B): `family_mean_28` / `store_mean_28` =
+  NaN-skipping mean of `stats["mean_28"][ci]` over series active at the
+  cutoff (matches the test's groupby).
+- 2026-12-10 (auto, Builder B): `encodings=True` with design `long_lag`
+  raises ValueError; `encodings=False` leaves R3 columns unchanged.
+- 2026-12-10 (auto, Builder B): `run_optuna_study` sends non-numeric fields
+  to `log_params` (not tags: the run already tags model_name/family at
+  `start_run`); `log_metrics` gets real numbers only, bools excluded.
+- 2026-12-10 (auto, Builder B): `tune_lightgbm` sets optuna logging to
+  WARNING and restores it, prints one line per trial, stores per-fold RMSLE
+  in `user_attrs["fold_rmsle"]`, names trials `lightgbm_trial_{n}`, and
+  takes an extra `target_col="sales"` kwarg (not in the contract). Default
+  space (`default_lightgbm_space`): num_leaves 15–255, learning_rate
+  0.02–0.1, min_child_samples 10–200, feature_fraction and
+  bagging_fraction 0.5–1.0 (bagging_freq 1), lambda_l2 1e-3–10.
 - 2026-12-10 (user): plan approved; kept = lower 5-fold mean by more than
   0.002 and not worse on fold 5 (b); step 3 = new G6 encodings (b);
   Optuna 30 trials / 45 min cap (a).
