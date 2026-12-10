@@ -167,4 +167,4 @@ Then start Jupyter with `uv run jupyter lab` (or pick the `.venv` kernel in VS C
 
 ## Tech stack
 
-Python · uv · pandas · scikit-learn · LightGBM · CatBoost · MLflow · Optuna · pytest
+Python · uv · pandas · scikit-learn · LightGBM · MLflow · Optuna · pytest
