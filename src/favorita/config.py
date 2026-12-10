@@ -5,11 +5,11 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DATA_DIR = PROJECT_ROOT / "data"
 RAW_DATA_DIR = DATA_DIR / "raw"
+PROCESSED_DATA_DIR = DATA_DIR / "processed"  # generated feature files
 CONFIG_DIR = PROJECT_ROOT / "config"
 ARTIFACTS_DIR = PROJECT_ROOT / "artifacts"
 MODELS_DIR = ARTIFACTS_DIR / "models"
 RUNS_DIR = ARTIFACTS_DIR / "runs"
-FROZEN_FEATURE_PATH = DATA_DIR / "train_features_F5.parquet"
 CONFIG_VERSION = "v1"
 
 # Raw dataset files
@@ -38,7 +38,6 @@ HORIZON = 15
 N_SPLITS = 5
 GAP = 0
 RANDOM_SEED = 42
-FEATURE_VERSION = 'train_features_F5'
 
 # Model settings
 N_JOBS = 10

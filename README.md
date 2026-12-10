@@ -139,10 +139,10 @@ use the old, leaky feature builders and are kept only as a record of the explora
 
 ```
 notebooks/
-  00_understanding_data.ipynb       dataset semantics
+  00_understanding_data.ipynb       data dictionary: what every file and column means
   01_data_exploration_and_EDA.ipynb exploratory analysis
-  02_feature_linear_model.ipynb     feature ablation with Ridge
-  02_feature_tree_based_model.ipynb feature ablation with LightGBM
+  02a_features_ridge.ipynb          feature ablation with Ridge
+  02b_features_lightgbm.ipynb       feature ablation with LightGBM
   03_model_selection.ipynb          baselines, validation contract, model selection, R4 ablation
 src/favorita/
   data/         loading and schema checks
