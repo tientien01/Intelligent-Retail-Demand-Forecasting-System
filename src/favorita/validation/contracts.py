@@ -13,7 +13,7 @@ def validate_data_schema(df: pd.DataFrame) -> bool:
     return True
 
 def build_validation_folds(df: pd.DataFrame, n_folds: int, horizon_days: int, gap_days: int = 0) -> pd.DataFrame:
-    """Tạo thông tin ranh giới validation folds."""
+    """Build rolling-origin fold boundaries that end at the last date in ``df``."""
     dates = df[DATE_COL]
     data_start_date = dates.min()
     data_end_date = dates.max()

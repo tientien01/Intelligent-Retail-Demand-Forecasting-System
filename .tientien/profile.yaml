@@ -1,0 +1,27 @@
+# tientien-mode project profile: everything project-specific the portable
+# core needs. Written by playbooks/init.md; edit freely.
+project: intelligent-retail-demand-forecasting
+language:
+  chat: vi # replies to the user
+  files: en # code, docs, commit messages
+explain_level: junior # fresher | junior | senior
+authority: # win over tientien-mode; a conflict is reported, never resolved
+  - CLAUDE.md
+done: uv run pytest -q
+plans: docs/plans/active
+decisions: docs/decisions
+tooling:
+  - "Python 3.13 via uv (.venv); dependencies in pyproject.toml, pinned in uv.lock"
+  - "Raw data lives in data/ and is gitignored; never commit data or large artifacts"
+bricks: [ecc] # installed engines the router may use (catalog/bricks.yaml)
+mode: solo # default; /tientien-mode team|solo writes .tientien/state/mode
+tests: ["tests/*"] # files a tests-only role may change
+roles:
+  lead: claude
+  builder: claude
+  test-author: claude
+  reviewer: claude
+  skeptic: claude
+  scout: claude
+routes: [] # project-only router rows: {task, route}
+project_terms: [] # names that must never appear in the portable skill files

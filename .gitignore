@@ -1,3 +1,23 @@
+# Data (download from Kaggle into data/raw)
 /data
- 
-artifacts/runs/*.parquet
+
+# Run outputs
+artifacts/runs/
+artifacts/r1/
+artifacts/r3/
+artifacts/r3_quick/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.ipynb_checkpoints/
+
+# Experiment tracking / training logs
+mlflow.db
+mlruns/
+catboost_info/
+
+# Personal tientien-mode state
+.tientien/state/mode
