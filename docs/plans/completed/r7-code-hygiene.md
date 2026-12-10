@@ -4,7 +4,7 @@ Date: 2026-12-10
 
 ## Status
 
-Active
+Completed
 
 ## Outcome
 
@@ -58,16 +58,16 @@ One commit per step; `uv run pytest -q` green before each commit.
 
 ## Progress
 
-- [ ] 1. `PROJECT_ROOT` from package location + test.
-- [ ] 2. Remove dead modules; move Ridge preprocessing into `models/linear.py`.
-- [ ] 3. `validation/contracts.py` → `validation/folds.py`.
-- [ ] 4. `basline.py` → `baseline.py`, one baseline API.
-- [ ] 5. LightGBM `subsample`/`subsample_freq` guard + test; notebook 02b params.
-- [ ] 6. Remove commented-out code in `pipeline.py`.
-- [ ] 7. Drop XGBoost and CatBoost adapters and dependencies; regenerate `requirements.txt`.
-- [ ] 8. Repository layout: notebook renames, `data/processed/`, gitignore
+- [x] 1. `PROJECT_ROOT` from package location + test.
+- [x] 2. Remove dead modules; move Ridge preprocessing into `models/linear.py`.
+- [x] 3. `validation/contracts.py` → `validation/folds.py`.
+- [x] 4. `basline.py` → `baseline.py`, one baseline API.
+- [x] 5. LightGBM `subsample`/`subsample_freq` guard + test; notebook 02b params.
+- [x] 6. Remove commented-out code in `pipeline.py`.
+- [x] 7. Drop XGBoost and CatBoost adapters and dependencies; regenerate `requirements.txt`.
+- [x] 8. Repository layout: notebook renames, `data/processed/`, gitignore
       `artifacts/models/` and `.tientien/state/`, remove `app/`, README layout.
-- [ ] 9. Independent review; SPEC R7 marked done.
+- [x] 9. Independent review; SPEC R7 marked done.
 
 ## Decisions
 
@@ -77,6 +77,9 @@ One commit per step; `uv run pytest -q` green before each commit.
 - 2026-12-10 (auto): the baseline classes are the one public API; the
   `predict_*` functions become private helpers — the model factory and the
   pipeline use the classes.
+- 2026-12-10 (auto): `FROZEN_FEATURE_PATH` and `FEATURE_VERSION` removed
+  instead of repointed — nothing reads or writes them; the old
+  `train_features_F*.parquet` files were moved to `data/processed/` locally.
 - 2026-12-10 (auto): the leaked Ridge joblib is untracked, not deleted from
   disk — the SPEC asks only to remove it from git.
 
@@ -92,4 +95,20 @@ One commit per step; `uv run pytest -q` green before each commit.
 
 ## Result
 
-(written when the plan completes)
+All open R7 items in `SPEC.md` are done in 9 commits on
+`refactor/r7-code-hygiene`. `uv run pytest -q`: 99 passed (87 before; new
+tests for `PROJECT_ROOT` and the LightGBM subsample guard).
+
+Review (read-only reviewer, fresh context): one medium defect, the subsample
+guard read `subsample` before `bagging_fraction`, so `subsample=1.0,
+bagging_fraction=0.7` passed without a frequency; fixed with regression cases.
+
+Limits and follow-up:
+
+- `PROJECT_ROOT = Path(__file__).parents[2]` holds only for the editable
+  install. R9's Docker image must install editable or add a path override.
+- `data/processed/` exists as `config.PROCESSED_DATA_DIR`, but no code writes
+  feature files yet; the old leaked-era `train_features_F*.parquet` were moved
+  there locally.
+- Notebooks were not re-run: outputs, `sys.path` blocks and the 02b params
+  change take effect on the next run.

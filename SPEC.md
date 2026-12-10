@@ -73,7 +73,8 @@ the incremental feature sets.
 
 Fairness and reproducibility fixes that come first:
 
-- **Lag baselines:** `predict_lag` (`models/basline.py`) falls back to the
+- **Lag baselines:** the lag baseline (`models/baseline.py`, then named
+  `basline.py`) falls back to the
   global mean on forecast days beyond `lag_days` (days 8–15 for `lag_7`,
   day 15 for `lag_14`). Use the latest same-weekday value on or before the
   cutoff instead. Every baseline (global mean, naive, lag_7/14/28,
@@ -180,6 +181,8 @@ months and February, a transferred holiday, a series with a missing date,
 an oil weekend), and the R3 table is produced with these features.
 
 ### R7. Code hygiene
+
+Status: done 2026-12-10 (plan `docs/plans/completed/r7-code-hygiene.md`).
 
 Accept when:
 
@@ -313,3 +316,9 @@ sections); all notebooks, comments and docstrings translated to English.
 2026-12-10: environment moved to uv. Target roles widened to AI Engineer:
 R9 added (CLI, batch-served FastAPI, Docker, CI, Azure Container Apps on
 Azure for Students); R4 steps 3–5 became stretch goals to fit three days.
+
+2026-12-10: R7 done. A read-only review of the branch found one hole in the
+LightGBM subsample guard (aliases resolved in the wrong order), fixed with a
+regression test. It also noted that `PROJECT_ROOT` from the package location
+breaks in a non-editable install; R9's Docker step must keep the install
+editable or add a path override.
