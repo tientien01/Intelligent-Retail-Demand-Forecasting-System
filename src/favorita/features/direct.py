@@ -1,0 +1,187 @@
+"""Design B: cutoff-anchored direct features (SPEC R1 B).
+
+For a cutoff ``c`` every series gets ``horizon`` rows, one per target date
+``c + h`` (h = 1..horizon). History features are "as of c": they read only
+sales, transactions and oil dated on or before ``c``. Calendar, holidays,
+store metadata and ``onpromotion`` are those of the target date, which are
+known in advance. Training rows come from several earlier cutoffs whose
+whole horizon ends on or before the fold's ``train_end``.
+
+The (day x series) matrices are built once; each cutoff only reads one row
+of each as-of matrix, so many cutoffs cost little more than one.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Sequence
+
+import numpy as np
+import pandas as pd
+
+from .grid import build_daily_matrix, daily_series, day_offsets, history_matrices
+from .long_lag import SORT_COLS, add_known_in_advance
+
+SERIES_KEYS = ["store_nbr", "family"]
+HISTORY_WINDOWS = (7, 14, 28, 56)
+
+
+def training_cutoffs(
+    train_end,
+    n_cutoffs: int = 52,
+    step_days: int = 7,
+    horizon: int = 15,
+) -> list[pd.Timestamp]:
+    """Ascending cutoffs ``step_days`` apart; the last is ``train_end - horizon`` days."""
+
+    last = pd.Timestamp(train_end) - pd.Timedelta(days=horizon)
+    return [last - pd.Timedelta(days=step_days * (n_cutoffs - 1 - i)) for i in range(n_cutoffs)]
+
+
+class _DirectContext:
+    """Matrices shared by every cutoff."""
+
+    def __init__(
+        self,
+        history_df: pd.DataFrame,
+        actual_df: pd.DataFrame,
+        end: pd.Timestamp,
+        oil_df: pd.DataFrame | None,
+        transactions_df: pd.DataFrame | None,
+        windows: Iterable[int],
+    ):
+        history = history_df.copy()
+        history["date"] = pd.to_datetime(history["date"])
+        end = max(end, history["date"].max())
+        self.sales = build_daily_matrix(history, SERIES_KEYS, "sales", end=end)
+        self.start = self.sales.start
+        self.n_days = self.sales.n_days
+        self.windows = tuple(int(w) for w in windows)
+        self.stats = {k: v.astype("float32") for k, v in history_matrices(self.sales.values, self.windows).items()}
+
+        # First day each series has a row (masked or not): "series exists at the cutoff".
+        first_date = history.groupby(SERIES_KEYS, observed=True, sort=True)["date"].min()
+        self.first_day = day_offsets(first_date.to_numpy(), self.start)
+
+        actual = actual_df.copy()
+        actual["date"] = pd.to_datetime(actual["date"])
+        rows = day_offsets(actual["date"], self.start)
+        cols = self.sales.series_index(actual)
+        keep = (rows >= 0) & (rows < self.n_days) & (cols >= 0)
+        n_series = len(self.sales.series)
+        self.actual = np.full((self.n_days, n_series), np.nan, dtype="float64")
+        self.actual[rows[keep], cols[keep]] = actual["sales"].to_numpy(dtype="float64")[keep]
+        self.promo = np.zeros((self.n_days, n_series), dtype="float32")
+        if "onpromotion" in actual.columns:
+            promo = actual["onpromotion"].fillna(0).to_numpy(dtype="float64")
+            self.promo[rows[keep], cols[keep]] = promo[keep]
+
+        self.trans: dict[int, np.ndarray] = {}
+        if transactions_df is not None and "transactions" in transactions_df.columns:
+            trans = transactions_df.groupby(["date", "store_nbr"], as_index=False)["transactions"].sum()
+            trans["date"] = pd.to_datetime(trans["date"])
+            tmat = build_daily_matrix(trans, ["store_nbr"], "transactions", start=self.start, end=end)
+            store_col = tmat.series_index(self.sales.series)
+            frame = pd.DataFrame(tmat.values)
+            for window in (7, 28):
+                rolled = frame.rolling(window, min_periods=1).mean().to_numpy()
+                per_series = np.full((self.n_days, n_series), np.nan, dtype="float32")
+                known = store_col >= 0
+                per_series[:, known] = rolled[:, store_col[known]]
+                self.trans[window] = per_series
+
+        self.oil: dict[str, np.ndarray] = {}
+        if oil_df is not None and "dcoilwtico" in oil_df.columns:
+            price = pd.Series(daily_series(oil_df, "dcoilwtico", self.start, end))
+            self.oil["oil_last"] = price.to_numpy()
+            self.oil["oil_mean_28"] = price.rolling(28, min_periods=1).mean().to_numpy()
+
+    def frame_for(self, cutoff: pd.Timestamp, horizon: int) -> pd.DataFrame:
+        """History part of the as-of frame for one cutoff (no calendar/holidays yet)."""
+
+        cutoff = pd.Timestamp(cutoff)
+        ci = int((cutoff - self.start).days)
+        if ci < 0 or ci + horizon > self.n_days - 1:
+            raise ValueError(f"cutoff {cutoff.date()} + {horizon} days is outside the panel grid")
+        active = np.flatnonzero(self.first_day <= ci)
+        h = np.tile(np.arange(1, horizon + 1), len(active))
+        s = np.repeat(active, horizon)
+        target_day = ci + h
+
+        series = self.sales.series.iloc[s].reset_index(drop=True)
+        out = pd.DataFrame(
+            {
+                "date": self.start + pd.to_timedelta(target_day, unit="D"),
+                "store_nbr": series["store_nbr"].to_numpy(),
+                "family": series["family"].to_numpy(),
+                "cutoff": cutoff,
+                "h": h.astype("int16"),
+                "sales": self.actual[target_day, s],
+                "onpromotion": self.promo[target_day, s],
+            }
+        )
+        for name, matrix in self.stats.items():
+            if name == "dow_mean_4w":
+                # Latest same-weekday day on or before the cutoff, and the 3 weeks before it.
+                day = ci - (7 - h % 7) % 7
+                values = matrix[np.maximum(day, 0), s]
+                out["sales_dow_mean_4w"] = np.where(day >= 0, values, np.nan).astype("float32")
+            else:
+                out[f"sales_{name}"] = matrix[ci, s]
+        for window, matrix in self.trans.items():
+            out[f"transactions_mean_{window}"] = matrix[ci, s]
+        for name, values in self.oil.items():
+            out[name] = np.float32(values[ci])
+        return out
+
+
+def _build_direct(
+    history_df: pd.DataFrame,
+    actual_df: pd.DataFrame,
+    cutoffs: Sequence,
+    *,
+    horizon: int = 15,
+    stores_df: pd.DataFrame | None = None,
+    holidays_df: pd.DataFrame | None = None,
+    oil_df: pd.DataFrame | None = None,
+    transactions_df: pd.DataFrame | None = None,
+    windows: Iterable[int] = HISTORY_WINDOWS,
+) -> pd.DataFrame:
+    cutoffs = [pd.Timestamp(c) for c in cutoffs]
+    end = max(cutoffs) + pd.Timedelta(days=horizon)
+    context = _DirectContext(history_df, actual_df, end, oil_df, transactions_df, windows)
+    frames = [context.frame_for(c, horizon) for c in cutoffs]
+    del context
+    out = pd.concat(frames, ignore_index=True)
+    del frames
+    out = add_known_in_advance(out, stores_df, holidays_df)
+    return out.sort_values(["cutoff", *SORT_COLS]).reset_index(drop=True)
+
+
+def build_asof_features(
+    df: pd.DataFrame,
+    cutoff,
+    *,
+    horizon: int = 15,
+    stores_df: pd.DataFrame | None = None,
+    holidays_df: pd.DataFrame | None = None,
+    oil_df: pd.DataFrame | None = None,
+    transactions_df: pd.DataFrame | None = None,
+) -> pd.DataFrame:
+    """One row per series (with any row dated <= ``cutoff``) and h = 1..horizon."""
+
+    return _build_direct(
+        df,
+        df,
+        [cutoff],
+        horizon=horizon,
+        stores_df=stores_df,
+        holidays_df=holidays_df,
+        oil_df=oil_df,
+        transactions_df=transactions_df,
+    )
+
+
+def build_direct_frame(df: pd.DataFrame, cutoffs: Sequence, **kwargs) -> pd.DataFrame:
+    """Concatenation of ``build_asof_features`` over ``cutoffs`` (matrices built once)."""
+
+    return _build_direct(df, df, cutoffs, **kwargs)
