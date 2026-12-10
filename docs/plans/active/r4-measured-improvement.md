@@ -4,7 +4,7 @@ Date: 2026-12-10
 
 ## Status
 
-Active (awaiting plan approval, Gate 1: large, high risk)
+Active (plan approved 2026-12-10; phases 1-3 committed, full run in progress)
 
 ## Outcome
 
@@ -231,9 +231,15 @@ Handoff note (2026-12-10, session paused for token budget):
   checkpoint report to the user, then phases 7–8.
 
 - [x] 0. Branch
-- [ ] 1. Contracts and red tests (tests written, uncommitted)
-- [ ] 2. Zero-sales rule (step 2)
-- [ ] 3. R4 runner with steps 1–2 → checkpoint
+- Update (resume): OPEN item fixed in c542a9c: `ablation_table(...,
+  reference=...)`; design A is a reference row (never kept, never the
+  previous kept step), the chain starts at v1. 86 tests pass. Full run
+  started: `uv run python -m favorita.experiments.r4_ablation` →
+  `artifacts/r4/`.
+
+- [x] 1. Contracts and red tests
+- [x] 2. Zero-sales rule (step 2)
+- [x] 3. R4 runner with steps 1–2 (full run pending)
 - [ ] 4. Ensemble (step 5)
 - [ ] 5. Encodings G6 (step 3), if approved
 - [ ] 6. Optuna fix and tuning (step 4)
@@ -286,14 +292,14 @@ Handoff note (2026-12-10, session paused for token budget):
   tie band 0.005. Recommend (b): R3 std across folds is 0.0089, so (a)
   keeps noise, and (c) would reject most realistic single-step gains.
   This changes an acceptance rule, so it is yours. Blocks: phase 1 tests.
-- [ ] 2026-12-10 — Step 3 content? G3 already holds the store × family mean
+- [x] 2026-12-10 — Step 3 content? (answered: b) G3 already holds the store × family mean
   and weekday profile that SPEC lists. Options: (a) mark step 3 "covered
   by G3" with no run; (b) add new cutoff-safe encodings as G6: same
   weekday last year (date − 364, always before the cutoff), family mean
   across all stores and store total, both as of the cutoff; (c) skip
   step 3. Recommend (b) if day 2 is on schedule, else (a): last-year
   seasonality is the one signal the model has not seen. Blocks: phase 5.
-- [ ] 2026-12-10 — Optuna budget? Options: (a) 30 trials / 45 min cap;
+- [x] 2026-12-10 — Optuna budget? (answered: a) Options: (a) 30 trials / 45 min cap;
   (b) 100 trials overnight. Recommend (a): the gain is likely near the fold
   noise, and R9 needs the time. Blocks: phase 6.
 
