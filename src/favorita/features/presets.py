@@ -160,8 +160,9 @@ def build_fold_dataset(
 
     families = sorted(pd.Series(df["family"]).dropna().astype(str).unique())
     stores = sorted(pd.Series(df["store_nbr"]).dropna().unique())
-    train_df = _as_model_table(train_df, families, stores)
-    valid_df = _as_model_table(valid_df, families, stores)
+    store_categories = _store_categories(stores_df)
+    train_df = _as_model_table(train_df, families, stores, store_categories)
+    valid_df = _as_model_table(valid_df, families, stores, store_categories)
     categorical = _categorical_columns(train_df)
     excluded = {"cutoff"}
     feature_columns = [
@@ -170,7 +171,32 @@ def build_fold_dataset(
     return train_df, valid_df, feature_columns
 
 
-def _as_model_table(frame: pd.DataFrame, families: list[str], stores: list) -> pd.DataFrame:
+STORE_CATEGORY_COLUMNS = ("city", "state", "type", "cluster")
+
+
+def _store_categories(stores_df: pd.DataFrame | None) -> dict[str, list]:
+    """Category sets of the store metadata columns, from the full store table.
+
+    Taken from ``stores_df`` rather than from the fold frame, so a store that
+    is absent from a fold (or from only its train or valid rows) cannot change
+    the encoding.
+    """
+
+    if stores_df is None:
+        return {}
+    return {
+        column: sorted(pd.Series(stores_df[column]).dropna().unique().tolist())
+        for column in STORE_CATEGORY_COLUMNS
+        if column in stores_df.columns
+    }
+
+
+def _as_model_table(
+    frame: pd.DataFrame,
+    families: list[str],
+    stores: list,
+    store_categories: dict[str, list] | None = None,
+) -> pd.DataFrame:
     """Float32 features and fixed category sets, so train and valid encode alike."""
 
     out = frame.reset_index(drop=True)
@@ -178,8 +204,13 @@ def _as_model_table(frame: pd.DataFrame, families: list[str], stores: list) -> p
     out[floats] = out[floats].astype("float32")
     out["family"] = pd.Categorical(out["family"].astype(str), categories=families)
     out["store_nbr"] = pd.Categorical(out["store_nbr"], categories=stores)
-    for column in ["city", "state", "type", "cluster"]:
-        if column in out.columns:
+    store_categories = store_categories or {}
+    for column in STORE_CATEGORY_COLUMNS:
+        if column not in out.columns:
+            continue
+        if column in store_categories:
+            out[column] = pd.Categorical(out[column], categories=store_categories[column])
+        else:
             out[column] = out[column].astype("category")
     return out
 

@@ -44,6 +44,15 @@ def _build_dataset(
     )
 
 
+def add_horizon_day(prediction_df: pd.DataFrame, train_end) -> pd.DataFrame:
+    """Set ``horizon_day = (date - train_end).days`` (1..15 in a fold window), in place."""
+
+    prediction_df["horizon_day"] = (
+        pd.to_datetime(prediction_df["date"]) - pd.Timestamp(train_end)
+    ).dt.days.astype("int16")
+    return prediction_df
+
+
 def run_fold(
     fold_id: int,
     train_fold_df: pd.DataFrame,
@@ -137,10 +146,7 @@ def run_model_across_folds(
             target_col=target_col,
             model_config=model_config,
         )
-        train_end = pd.Timestamp(fold_row["train_end"])
-        prediction_df["horizon_day"] = (
-            pd.to_datetime(prediction_df["date"]) - train_end
-        ).dt.days.astype("int16")
+        add_horizon_day(prediction_df, fold_row["train_end"])
         prediction_list.append(prediction_df)
         metrics_list.append(fold_metrics_df)
         print(f"{model_config['model_name']} | Fold {fold_id}/{total_folds} completed.")
