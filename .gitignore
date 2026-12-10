@@ -6,6 +6,8 @@ artifacts/runs/
 artifacts/r1/
 artifacts/r3/
 artifacts/r3_quick/
+artifacts/r4/
+artifacts/r4_quick/
 
 # Python
 __pycache__/
