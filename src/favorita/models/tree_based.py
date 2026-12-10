@@ -17,9 +17,17 @@ LIGHTGBM_DEFAULTS = {"deterministic": True, "force_row_wise": True}
 def _check_row_subsampling(params: dict[str, Any]) -> None:
     """Reject row subsampling without a frequency: LightGBM would silently ignore it."""
 
-    fraction = params.get("subsample", params.get("bagging_fraction", 1.0))
-    frequency = params.get("subsample_freq", params.get("bagging_freq", 0))
-    if fraction < 1.0 and frequency <= 0:
+    def first(names, default):
+        # LightGBM resolves aliases by priority: the main name comes first.
+        return next((params[name] for name in names if name in params), default)
+
+    fractions = [
+        first(("bagging_fraction", "sub_row", "subsample", "bagging"), 1.0),
+        params.get("pos_bagging_fraction", 1.0),
+        params.get("neg_bagging_fraction", 1.0),
+    ]
+    frequency = first(("bagging_freq", "subsample_freq"), 0)
+    if min(fractions) < 1.0 and frequency <= 0:
         raise ValueError(
             "subsample/bagging_fraction < 1 needs subsample_freq (bagging_freq) > 0; "
             "otherwise LightGBM ignores it."
