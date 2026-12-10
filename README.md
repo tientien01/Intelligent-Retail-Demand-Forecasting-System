@@ -8,8 +8,52 @@ Daily sales forecasting for **Corporación Favorita**, a grocery chain in Ecuado
 
 ## Results
 
-All scores are mean RMSLE over the same 5-fold rolling-origin validation
-(15-day horizon per fold, validation windows 2017-06-02 → 2017-08-15, 133,650 rows).
+### Leakage-free 15-day validation
+
+Every score below is mean RMSLE over 5 rolling-origin folds: 15-day forecast windows
+from 2017-06-02 to 2017-08-15, 26,730 rows per fold (1,782 series × 15 days), every
+model scored on the same rows.
+
+| Model | Design | RMSLE | Std across folds | vs. seasonal average |
+|---|---|---:|---:|---:|
+| Global mean | – | 3.394 | 0.015 | |
+| Store × family mean | – | 0.687 | 0.016 | |
+| Naive (last value before the cutoff) | – | 0.620 | 0.033 | |
+| Lag 7 / 14 / 28 (latest same-phase value) | – | 0.543 / 0.546 / 0.563 | ≈ 0.04 | |
+| Seasonal average, 4 same weekdays (best baseline) | – | 0.461 | 0.041 | – |
+| LightGBM | A: long lags (≥ 16 days) | 0.403 | 0.022 | −12.5% |
+| **LightGBM** | **B: as of the cutoff + horizon** | **0.392** | **0.009** | **−14.8%** |
+
+How the validation works:
+
+- For each fold, sales, transactions and oil prices dated after the cutoff
+  (`train_end`) are hidden before any feature is built. Calendar, holidays, store
+  metadata and promotions are known in advance and stay visible.
+- **Design A** builds one panel in which every history feature ends at least 16 days
+  before the target day, so it never reaches into a 15-day forecast window.
+- **Design B** builds features "as of the cutoff" and adds the horizon `h` (1–15) as a
+  feature. Its training rows are built the same way from 52 weekly cutoffs before
+  `train_end`, with targets on or before `train_end`.
+- Both use LightGBM (500 trees, learning rate 0.05, 31 leaves, seed 42) on `log1p(sales)`,
+  trained on the same 52-week span of target dates. Baselines fit on all history up
+  to the cutoff.
+- The comparison is between two complete designs, not between one isolated factor.
+  B has about twice as many training rows (each target date appears under several
+  cutoffs) and a different feature set (no yearly lag).
+- `tests/test_leakage.py` changes every sales, transaction and oil value after the
+  cutoff and asserts that no validation feature changes, for both designs.
+- Error grows with the horizon, as it should: design B scores 0.375 on day 1 and
+  0.40 on days 11–15.
+
+Reproduce with `uv run python -m favorita.experiments.r1_designs` (about 5 minutes on a laptop).
+Design B is kept.
+
+### Earlier results (leaked, kept for the record)
+
+The table below came from a pipeline that built lag features on the full panel, so
+inside a 15-day window they read actual sales from earlier days of the same window.
+It measures one-day-ahead accuracy, not a 15-day forecast, and will be replaced by
+the full post-fix comparison.
 
 | Model | Features | RMSLE | vs. best baseline |
 |---|---|---:|---:|
@@ -42,8 +86,9 @@ in `artifacts/models/` is the Ridge champion (`ridge_with_rolling`), not the bes
 2. **Feature engineering** — calendar and cyclic features, sales lags (1/7/14/28 days), rolling statistics,
    oil price, holiday/event flags, store transactions, store metadata, promotion history.
    Feature sets are built incrementally (F1 → F5) and compared on the same folds.
-3. **Leakage-safe validation** — rolling-origin folds with a 15-day horizon matching the competition;
-   features for a forecast day use only data available before the forecast window.
+3. **Leakage-free validation** — rolling-origin folds with a 15-day horizon matching the competition;
+   sales, transactions and oil after each fold's cutoff are hidden before features are built, and a
+   regression test proves it (see Results).
 4. **Benchmarking** — naive/seasonal baselines, Ridge and LightGBM through one model factory;
    experiments tracked with MLflow; an Optuna runner is in place for tuning.
 
