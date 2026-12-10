@@ -23,6 +23,9 @@ from .long_lag import SORT_COLS, add_known_in_advance
 
 SERIES_KEYS = ["store_nbr", "family"]
 HISTORY_WINDOWS = (7, 14, 28, 56)
+# G6 (R4): same weekday last year, and a 7-day window centred on it.
+LAST_YEAR_DAYS = 364
+LAST_YEAR_WINDOW = tuple(range(LAST_YEAR_DAYS - 3, LAST_YEAR_DAYS + 4))  # 361 .. 367
 
 
 def training_cutoffs(
@@ -95,8 +98,11 @@ class _DirectContext:
             self.oil["oil_last"] = price.to_numpy()
             self.oil["oil_mean_28"] = price.rolling(28, min_periods=1).mean().to_numpy()
 
-    def frame_for(self, cutoff: pd.Timestamp, horizon: int) -> pd.DataFrame:
-        """History part of the as-of frame for one cutoff (no calendar/holidays yet)."""
+    def frame_for(self, cutoff: pd.Timestamp, horizon: int, encodings: bool = False) -> pd.DataFrame:
+        """History part of the as-of frame for one cutoff (no calendar/holidays yet).
+
+        ``encodings=True`` adds the G6 columns (see ``_encodings``).
+        """
 
         cutoff = pd.Timestamp(cutoff)
         ci = int((cutoff - self.start).days)
@@ -131,7 +137,55 @@ class _DirectContext:
             out[f"transactions_mean_{window}"] = matrix[ci, s]
         for name, values in self.oil.items():
             out[name] = np.float32(values[ci])
+        if encodings:
+            for name, values in self._encodings(ci, horizon, active, s, target_day).items():
+                out[name] = values
         return out
+
+    def _encodings(
+        self,
+        ci: int,
+        horizon: int,
+        active: np.ndarray,
+        s: np.ndarray,
+        target_day: np.ndarray,
+    ) -> dict[str, np.ndarray]:
+        """G6: last-year sales and cross-series means, all as of cutoff day ``ci``.
+
+        - ``sales_ly``: sales on target day - 364 (NaN before the panel start)
+        - ``sales_ly_mean_7``: mean over target day - 367 .. - 361 (NaN if none observed)
+        - ``family_mean_28`` / ``store_mean_28``: mean of ``sales_mean_28`` at ``ci``
+          over the active series of the same family / the same store
+        """
+
+        # Last-year days are at most ci + horizon - 361, which is before the cutoff
+        # as long as horizon < 361; so no sales after the cutoff can be read.
+        if horizon >= min(LAST_YEAR_WINDOW):
+            raise ValueError(f"horizon {horizon} would make the last-year window reach past the cutoff")
+        values = self.sales.values
+        with np.errstate(all="ignore"):
+            ly_day = target_day - LAST_YEAR_DAYS
+            sales_ly = np.where(ly_day >= 0, values[np.maximum(ly_day, 0), s], np.nan)
+
+            days = target_day[:, None] - np.asarray(LAST_YEAR_WINDOW)[None, :]
+            window = np.where(days >= 0, values[np.maximum(days, 0), s[:, None]], np.nan)
+            count = np.sum(~np.isnan(window), axis=1)
+            total = np.nansum(window, axis=1)
+            ly_mean = np.where(count > 0, total / np.maximum(count, 1), np.nan)
+
+        mean_28 = pd.Series(self.stats["mean_28"][ci, active].astype("float64"))
+        series = self.sales.series.iloc[active].reset_index(drop=True)
+        # groupby-transform mean skips NaN, so a series without 28-day history does not
+        # blank its family or store.
+        family_mean = mean_28.groupby(series["family"].to_numpy()).transform("mean").to_numpy()
+        store_mean = mean_28.groupby(series["store_nbr"].to_numpy()).transform("mean").to_numpy()
+
+        return {
+            "sales_ly": sales_ly.astype("float32"),
+            "sales_ly_mean_7": ly_mean.astype("float32"),
+            "family_mean_28": np.repeat(family_mean, horizon).astype("float32"),
+            "store_mean_28": np.repeat(store_mean, horizon).astype("float32"),
+        }
 
 
 def _build_direct(
@@ -145,11 +199,12 @@ def _build_direct(
     oil_df: pd.DataFrame | None = None,
     transactions_df: pd.DataFrame | None = None,
     windows: Iterable[int] = HISTORY_WINDOWS,
+    encodings: bool = False,
 ) -> pd.DataFrame:
     cutoffs = [pd.Timestamp(c) for c in cutoffs]
     end = max(cutoffs) + pd.Timedelta(days=horizon)
     context = _DirectContext(history_df, actual_df, end, oil_df, transactions_df, windows)
-    frames = [context.frame_for(c, horizon) for c in cutoffs]
+    frames = [context.frame_for(c, horizon, encodings=encodings) for c in cutoffs]
     del context
     out = pd.concat(frames, ignore_index=True)
     del frames

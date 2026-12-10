@@ -1,13 +1,22 @@
-"""Generic Optuna runner built on top of the model-selection pipeline."""
+"""Optuna runners built on top of the model-selection pipeline."""
 
 from __future__ import annotations
 
-from typing import Any, Callable, Mapping
+import numbers
+from typing import Any, Callable, Mapping, Sequence
 
-from ..pipeline import run_model_selection
+import numpy as np
+
+from ..pipeline import run_fold, run_model_selection
 
 
 SearchSpace = Callable[[Any], Mapping[str, Any]]
+
+
+def _is_metric(value: Any) -> bool:
+    """Real numbers only: ``bool`` is an ``int`` subclass but not a metric."""
+
+    return isinstance(value, numbers.Real) and not isinstance(value, (bool, np.bool_))
 
 
 def run_optuna_study(
@@ -28,7 +37,8 @@ def run_optuna_study(
 
     ``search_space`` receives an Optuna trial and returns only the model
     parameters. The model itself still follows the same factory and runner
-    contract as a normal benchmark.
+    contract as a normal benchmark. Numeric aggregate fields go to
+    ``log_metrics``; the rest (e.g. ``model_name``) go to ``log_params``.
     """
 
     import optuna
@@ -61,7 +71,6 @@ def run_optuna_study(
         }
 
         with tracker.start_run(run_name=run_name, tags=tags, nested=True) as run:
-            tracker.log_params(trial_params, run=run)
             result = run_model_selection(
                 df=df,
                 fold_table=fold_table,
@@ -70,11 +79,113 @@ def run_optuna_study(
                 model_config=model_config,
             )
             aggregate = result["aggregate_metrics_df"].iloc[0].to_dict()
-            tracker.log_metrics(aggregate, run=run)
+            metrics = {k: float(v) for k, v in aggregate.items() if _is_metric(v)}
+            others = {k: v for k, v in aggregate.items() if not _is_metric(v)}
+            tracker.log_params({**trial_params, **others}, run=run)
+            tracker.log_metrics(metrics, run=run)
 
             score = float(aggregate["rmsle"])
             trial.set_user_attr("mlflow_run_id", run.run_id)
             return score
 
     study.optimize(objective, n_trials=n_trials)
+    return study
+
+
+def default_lightgbm_space(trial) -> dict[str, Any]:
+    """R4 LightGBM search space (bagging is on in every trial: ``bagging_freq=1``)."""
+
+    return {
+        "num_leaves": trial.suggest_int("num_leaves", 15, 255, log=True),
+        "learning_rate": trial.suggest_float("learning_rate", 0.02, 0.1, log=True),
+        "min_child_samples": trial.suggest_int("min_child_samples", 10, 200, log=True),
+        "feature_fraction": trial.suggest_float("feature_fraction", 0.5, 1.0),
+        "bagging_fraction": trial.suggest_float("bagging_fraction", 0.5, 1.0),
+        "bagging_freq": 1,
+        "lambda_l2": trial.suggest_float("lambda_l2", 1e-3, 10.0, log=True),
+    }
+
+
+def best_lightgbm_params(study) -> dict[str, Any]:
+    """Full parameters of the best ``tune_lightgbm`` trial.
+
+    ``study.best_params`` lists only sampled values; constants returned by the
+    search space (e.g. ``bagging_freq=1``) and ``base_params`` are missing, so
+    a refit from it is a different model.
+    """
+
+    return dict(study.best_trial.user_attrs["params"])
+
+
+def tune_lightgbm(
+    fold_data: Sequence[tuple[Any, Any, Any]],
+    columns: list[str],
+    base_params: Mapping[str, Any],
+    n_trials: int,
+    timeout: float | None = None,
+    seed: int = 42,
+    search_space: SearchSpace | None = None,
+    target_col: str = "sales",
+):
+    """Tune LightGBM on prebuilt fold tables; no MLflow.
+
+    ``fold_data`` is a list of ``(fold_row, train_df, valid_df)``. The
+    objective is the mean RMSLE over those folds, each scored by
+    ``pipeline.run_fold``. ``base_params`` (``n_estimators``, ``log_target``,
+    seeds, ...) are kept; the search space overrides only what it returns.
+    Per-fold RMSLE and the full parameter set (base, search space and its
+    constants) are stored in the trial user attrs. Returns the Study; refit
+    with ``best_lightgbm_params(study)``, not ``study.best_params``.
+    """
+
+    import optuna
+
+    if not fold_data:
+        raise ValueError("fold_data is empty")
+    space = search_space or default_lightgbm_space
+    base = dict(base_params)
+
+    def objective(trial):
+        params = {**base, **dict(space(trial))}
+        model_config = {
+            "model_name": f"lightgbm_trial_{trial.number}",
+            "model_family": "lightgbm",
+            "params": params,
+        }
+        scores: dict[str, float] = {}
+        for fold_row, train_df, valid_df in fold_data:
+            fold_id = int(fold_row["fold_id"])
+            _, _, metrics = run_fold(
+                fold_id=fold_id,
+                train_fold_df=train_df,
+                valid_fold_df=valid_df,
+                feature_columns=columns,
+                target_col=target_col,
+                model_config=model_config,
+            )
+            scores[str(fold_id)] = float(metrics["rmsle"].iloc[0])
+        trial.set_user_attr("fold_rmsle", scores)
+        trial.set_user_attr("params", params)
+        return float(np.mean(list(scores.values())))
+
+    def report(study, trial):
+        if trial.value is None:
+            print(f"trial {trial.number}: {trial.state.name}", flush=True)
+            return
+        shown = {k: (round(v, 4) if isinstance(v, float) else v) for k, v in trial.params.items()}
+        print(
+            f"trial {trial.number}: rmsle={trial.value:.5f} best={study.best_value:.5f} {shown}",
+            flush=True,
+        )
+
+    previous = optuna.logging.get_verbosity()
+    optuna.logging.set_verbosity(optuna.logging.WARNING)
+    try:
+        study = optuna.create_study(
+            direction="minimize",
+            sampler=optuna.samplers.TPESampler(seed=seed),
+        )
+        study.optimize(objective, n_trials=n_trials, timeout=timeout, callbacks=[report])
+    finally:
+        optuna.logging.set_verbosity(previous)
     return study

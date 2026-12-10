@@ -127,6 +127,7 @@ def build_fold_dataset(
     holidays_df: pd.DataFrame | None = None,
     oil_df: pd.DataFrame | None = None,
     transactions_df: pd.DataFrame | None = None,
+    encodings: bool = False,
 ) -> tuple[pd.DataFrame, pd.DataFrame, list[str]]:
     """Train and validation tables for one fold of ``build_validation_folds``.
 
@@ -135,9 +136,14 @@ def build_fold_dataset(
     builds one as-of frame per training cutoff; design A uses every row in
     that span. Validation rows are the fold window ``[valid_start,
     valid_end]``; for design B they are the as-of frame for ``train_end``.
+
+    ``encodings=True`` adds the G6 columns (R4: last-year sales, family and
+    store means as of each cutoff); only ``design="direct"`` supports it.
     """
 
     _check_design(design)
+    if encodings and design != "direct":
+        raise ValueError(f"encodings=True needs design='direct', got {design!r}")
     train_end = pd.Timestamp(fold["train_end"])
     valid_start, valid_end = pd.Timestamp(fold["valid_start"]), pd.Timestamp(fold["valid_end"])
     cutoffs = training_cutoffs(train_end, n_cutoffs=n_cutoffs, step_days=step_days, horizon=horizon)
@@ -145,7 +151,7 @@ def build_fold_dataset(
     kwargs = dict(stores_df=stores_df, holidays_df=holidays_df, oil_df=oil, transactions_df=trans)
 
     if design == "direct":
-        frame = _build_direct(sales, df, [*cutoffs, train_end], horizon=horizon, **kwargs)
+        frame = _build_direct(sales, df, [*cutoffs, train_end], horizon=horizon, encodings=encodings, **kwargs)
         is_train = frame["cutoff"] < train_end
     else:
         dates = pd.to_datetime(sales["date"])
