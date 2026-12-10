@@ -272,11 +272,11 @@ def predict_seasonal_average(
     )
 
     train_work["weekday"] = (
-        train_work["date"].dt.weekday
+        train_work["date"].dt.day_of_week
     )
 
     valid_work["weekday"] = (
-        valid_work["date"].dt.weekday
+        valid_work["date"].dt.day_of_week
     )
 
     # --------------------------------------------------------
@@ -370,6 +370,82 @@ def predict_seasonal_average(
     )
 
 
+# Recent log1p level plus a weekday profile in log1p space, mapped back with expm1.
+# cutoff = last training date; level = mean log1p over cutoff-13..cutoff;
+# profile[dow] = mean log1p of that weekday minus mean log1p over cutoff-55..cutoff.
+def predict_log_weekday_profile(
+    train_df,
+    valid_df,
+    target_col,
+    level_days=14,
+    profile_days=56,
+):
+    keys = ["store_nbr", "family"]
+
+    train_dates = pd.to_datetime(train_df["date"])
+    cutoff = train_dates.max()
+
+    profile_mask = (
+        (train_dates > cutoff - pd.Timedelta(days=profile_days))
+        & (train_dates <= cutoff)
+    ).to_numpy()
+    window = train_df.loc[profile_mask, keys].copy()
+    window["log_value"] = np.log1p(
+        train_df.loc[profile_mask, target_col].to_numpy(dtype=float)
+    )
+    window_dates = train_dates[profile_mask]
+    window["weekday"] = window_dates.dt.day_of_week.to_numpy()
+    in_level = (
+        window_dates > cutoff - pd.Timedelta(days=level_days)
+    ).to_numpy()
+
+    level_table = (
+        window.loc[in_level]
+        .groupby(keys, observed=True)["log_value"]
+        .mean()
+        .rename("level")
+    )
+    window_mean = (
+        window.groupby(keys, observed=True)["log_value"]
+        .mean()
+        .rename("window_mean")
+    )
+    profile_table = (
+        window.groupby(keys + ["weekday"], observed=True)["log_value"]
+        .mean()
+        .rename("weekday_mean")
+        .reset_index()
+        .merge(window_mean.reset_index(), on=keys, how="left")
+    )
+    profile_table["profile"] = (
+        profile_table["weekday_mean"] - profile_table["window_mean"]
+    )
+
+    valid_work = valid_df[keys].copy()
+    valid_work["weekday"] = pd.to_datetime(valid_df["date"]).dt.day_of_week.to_numpy()
+
+    prediction_df = valid_work.merge(
+        level_table.reset_index(), on=keys, how="left"
+    ).merge(
+        profile_table[keys + ["weekday", "profile"]],
+        on=keys + ["weekday"],
+        how="left",
+    )
+
+    log_prediction = (
+        prediction_df["level"].to_numpy(dtype=float)
+        + prediction_df["profile"].fillna(0.0).to_numpy(dtype=float)
+    )
+    baseline_prediction_arr = np.clip(np.expm1(log_prediction), 0.0, None)
+
+    global_mean = train_df[target_col].mean()
+    baseline_prediction_arr = np.where(
+        np.isnan(baseline_prediction_arr), global_mean, baseline_prediction_arr
+    )
+
+    return baseline_prediction_arr.astype(float)
+
+
 class BaselineModel(BaseModel):
     """Base adapter for baselines that learn from training history."""
 
@@ -452,6 +528,11 @@ class SeasonalAverageBaseline(BaselineModel):
             **super().get_params(),
             "seasonal_window": self.seasonal_window,
         }
+
+
+class LogWeekdayProfileBaseline(BaselineModel):
+    def _predict(self, train_df, valid_df):
+        return predict_log_weekday_profile(train_df, valid_df, self.target_col)
 
 
 class StoreFamilyMeanBaseline(BaselineModel):

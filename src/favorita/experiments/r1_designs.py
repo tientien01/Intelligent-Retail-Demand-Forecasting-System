@@ -38,6 +38,7 @@ BASELINES = {
     "lag_28": {"lag_days": 28},
     "seasonal_average": {"seasonal_window": 4},
     "store_family_mean": {},
+    "log_weekday_profile": {},
 }
 DESIGN_LABELS = {"long_lag": "lightgbm_A_long_lag", "direct": "lightgbm_B_direct"}
 

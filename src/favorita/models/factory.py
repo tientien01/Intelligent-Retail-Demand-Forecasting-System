@@ -10,6 +10,7 @@ from typing import Any
 from .basline import (
     GlobalMeanBaseline,
     LagBaseline,
+    LogWeekdayProfileBaseline,
     NaiveBaseline,
     SeasonalAverageBaseline,
     StoreFamilyMeanBaseline,
@@ -50,6 +51,7 @@ ModelRegistry.register("lag_14", LagBaseline)
 ModelRegistry.register("lag_28", LagBaseline)
 ModelRegistry.register("seasonal_average", SeasonalAverageBaseline)
 ModelRegistry.register("store_family_mean", StoreFamilyMeanBaseline)
+ModelRegistry.register("log_weekday_profile", LogWeekdayProfileBaseline)
 
 
 class ModelFactory:
