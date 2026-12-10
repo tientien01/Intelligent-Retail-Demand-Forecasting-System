@@ -4,7 +4,7 @@ Date: 2026-12-10
 
 ## Status
 
-Active
+Completed
 
 ## Outcome
 
@@ -45,8 +45,8 @@ Out of scope: Docker, cloud deployment, auth, monitoring (SPEC R9).
 ## Risks And Recovery
 
 - Forecasting with a model whose cutoff differs from the requested cutoff:
-  `predict` rejects a cutoff before the model's cutoff (the model has seen
-  those days) or after the last sales date (no history).
+  `predict` rejects any cutoff other than the model's, and test data that
+  does not cover all 15 days after it.
 - Missing test.csv rows give onpromotion = 0 silently: the parity test
   asserts promotions reach the forecast frame.
 - test.csv covers 16 days; the model forecasts h = 1..15, so 2017-08-31 is
@@ -55,10 +55,10 @@ Out of scope: Docker, cloud deployment, auth, monitoring (SPEC R9).
 ## Progress
 
 - [x] 1. API + tests.
-- [ ] 2. `serving.py` + parity test.
-- [ ] 3. CLI.
-- [ ] 4. CI workflow.
-- [ ] 5. Real run, README, review.
+- [x] 2. `serving.py` + parity test.
+- [x] 3. CLI.
+- [x] 4. CI workflow.
+- [x] 5. Real run, README, review.
 
 ## Decisions
 
@@ -81,4 +81,22 @@ Out of scope: Docker, cloud deployment, auth, monitoring (SPEC R9).
 
 ## Result
 
-(written when the plan completes)
+Done on `feat/r9-serving-layer`. `uv run pytest -q`: 123 passed (99 on
+`main`): API (11), serving incl. value-level train/serve parity and a
+post-cutoff leakage check (10), CLI end to end on synthetic CSVs (3).
+
+Real run on the Kaggle CSVs (measured): `favorita train` fits on 1,386,396
+rows x 48 features in 75 s; `favorita predict --cutoff 2017-08-15` writes
+26,730 rows (1,782 series x 15 days, 2017-08-16 → 08-30). Forecast daily
+total averages 783k vs 829k actual over the last 15 training days (−5.5%,
+consistent with a log1p-trained model; not a validation score). uvicorn
+served `/health`, `/metadata`, `/forecast` (200), unknown store/family (404),
+`store_nbr=abc` (422). `predict --cutoff 2017-08-01` exits 1 with a message.
+
+Review (read-only reviewer, correctness + security): no high findings. Fixed:
+incomplete forecast window was served silently; parity was tested on
+columns only; metadata did not state the holdout or the unscored zero-filled
+series. Not changed: unlocked lazy load on the first request (idempotent),
+hard-coded `n_jobs=8`, actions pinned to major tags.
+
+Not verified: CI on GitHub (needs a push).
