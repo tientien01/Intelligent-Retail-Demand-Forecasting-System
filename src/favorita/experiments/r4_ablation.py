@@ -3,8 +3,9 @@
 Reads the R3 artifacts (``--r3-dir``: ``predictions.parquet`` and
 ``fold_metrics.csv``) and builds the ablation table in SPEC order:
 
-- start: design A long lag (R3 ``lightgbm_A_long_lag``)
-- 1. design B, v1 (R3 ``lightgbm_G5``)
+- reference: design A long lag (R3 ``lightgbm_A_long_lag``), shown for comparison,
+  never part of the chain
+- 1. design B, v1 (R3 ``lightgbm_G5``): the start of the chain
 - 2. zero-sales rule on the current best (window N chosen on the selection folds)
 - 3. G6 encodings: LightGBM retrained on G5 + G6 columns
 - 4. Optuna: LightGBM tuned on the selection folds, refit on every fold
@@ -82,10 +83,12 @@ def ablation_table(
     v1: str = V1_NAME,
     tie: float = TIE,
     holdout_fold: int = 5,
+    reference: Sequence[tuple[str, str]] = (),
 ) -> pd.DataFrame:
     """One row per step: RMSLE across folds, deltas (this - reference) and "kept".
 
-    The first step is kept. Step i is kept when its mean is lower than the
+    ``reference`` rows (e.g. design A) come first, for comparison only: they
+    are never kept and never act as the previous kept step. The first step is kept. Step i is kept when its mean is lower than the
     previous kept step's mean by more than ``tie`` and its holdout-fold RMSLE
     is not higher. The best baseline is the lowest mean among
     ``model_family == "baseline"``.
@@ -103,7 +106,9 @@ def ablation_table(
     v1_mean = float(means.loc[v1])
 
     rows, previous = [], None
-    for index, (label, name) in enumerate(steps):
+    labelled = [(label, name, True) for label, name in reference] + [(label, name, False) for label, name in steps]
+    chain_index = 0
+    for label, name, is_reference in labelled:
         if name not in means.index:
             raise KeyError(f"step {label!r}: model {name!r} not in fold_metrics")
         model_rows = fold_metrics.loc[fold_metrics["model_name"] == name]
@@ -113,7 +118,9 @@ def ablation_table(
             raise ValueError(f"model {name!r} needs exactly one row for holdout fold {holdout_fold}")
         mean, holdout_value = float(values.mean()), float(holdout.iloc[0])
 
-        if index == 0:
+        if is_reference:
+            kept, delta_previous = False, np.nan
+        elif chain_index == 0:
             kept, delta_previous = True, np.nan
         else:
             delta_previous = mean - previous["rmsle_mean"]
@@ -132,6 +139,8 @@ def ablation_table(
             "kept": bool(kept),
         }
         rows.append(row)
+        if not is_reference:
+            chain_index += 1
         if kept:
             previous = row
     return pd.DataFrame(rows, columns=TABLE_COLUMNS)
@@ -325,7 +334,8 @@ def run(
 
     used = r3_metrics["model_family"].eq("baseline") | r3_metrics["model_name"].isin([DESIGN_A_NAME, V1_NAME, RIDGE_NAME])
     metrics = [r3_metrics.loc[used].assign(source="r3")]
-    table_steps = [("start: design A long lag", DESIGN_A_NAME), ("1. design B (v1)", V1_NAME)]
+    reference_steps = [("reference: design A long lag (R1)", DESIGN_A_NAME)]
+    table_steps = [("1. design B (v1)", V1_NAME)]
     new_predictions: list[pd.DataFrame] = []
     best = _Best(v1_pred, "G5")
     best_params: dict = {}
@@ -342,7 +352,7 @@ def run(
         new_predictions.append(preds[PRED_COLUMNS])
         metrics.append(fold_rows.assign(source="r4", step=label))
         table_steps.append((label, name))
-        table = ablation_table(all_metrics(), table_steps, holdout_fold=holdout)
+        table = ablation_table(all_metrics(), table_steps, holdout_fold=holdout, reference=reference_steps)
         kept = bool(table["kept"].iloc[-1])
         row = table.iloc[-1]
         print(
@@ -480,7 +490,7 @@ def run(
             best.final, best.name = final, final["model_name"].iloc[0]
 
     fold_metrics = all_metrics()
-    ablation = ablation_table(fold_metrics, table_steps, holdout_fold=holdout)
+    ablation = ablation_table(fold_metrics, table_steps, holdout_fold=holdout, reference=reference_steps)
     baseline_means = fold_metrics.loc[fold_metrics["model_family"] == "baseline"].groupby("model_name")["rmsle"].mean()
     ablation["best_baseline"] = baseline_means.idxmin()
     ablation["holdout_fold"] = holdout
@@ -492,7 +502,7 @@ def run(
     prediction_table = (
         pd.concat(new_predictions, ignore_index=True) if new_predictions else pd.DataFrame(columns=PRED_COLUMNS)
     )
-    shown_models = [name for _, name in table_steps]
+    shown_models = [name for _, name in reference_steps + table_steps]
     horizon_source = pd.concat(
         [r3_pred.loc[r3_pred["model_name"].isin([DESIGN_A_NAME, V1_NAME]), PRED_COLUMNS], prediction_table],
         ignore_index=True,

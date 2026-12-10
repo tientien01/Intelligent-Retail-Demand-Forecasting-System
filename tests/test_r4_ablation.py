@@ -105,3 +105,30 @@ def test_ablation_table_holdout_fold_parameter():
     assert table.loc["lgbm_tuned", "rmsle_holdout"] == pytest.approx(0.37)
     # On fold 1 the tuned step is no longer worse than the zero rule -> kept
     assert bool(table.loc["lgbm_tuned", "kept"])
+
+
+# SPEC R4: improvement is measured from v1. Reference rows (design A) are shown
+# above the chain but never act as the previous kept step.
+def test_ablation_table_reference_rows_do_not_start_the_chain():
+    from favorita.experiments.r4_ablation import ablation_table
+
+    metrics = pd.concat(
+        [
+            _fold_metrics(),
+            pd.DataFrame(
+                [
+                    {"model_name": "design_a", "model_family": "lightgbm", "fold_id": f, "rmsle": 0.30}
+                    for f in range(1, 6)
+                ]
+            ),
+        ],
+        ignore_index=True,
+    )
+    table = ablation_table(metrics, STEPS, reference=[("ref: design A", "design_a")])
+    assert list(table["model_name"]) == ["design_a"] + [name for _, name in STEPS]
+    assert not bool(table["kept"].iloc[0])
+    assert np.isnan(table["delta_vs_previous_kept"].iloc[0])
+    assert table["delta_vs_v1"].iloc[0] == pytest.approx(0.30 - 0.40)
+    # The chain is the same as without the reference row, although design A is better than v1.
+    assert [bool(k) for k in table["kept"].iloc[1:]] == [True, True, False, False, True]
+    assert np.isnan(table["delta_vs_previous_kept"].iloc[1])
