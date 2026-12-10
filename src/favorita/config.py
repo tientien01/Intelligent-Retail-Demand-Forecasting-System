@@ -1,7 +1,8 @@
 from pathlib import Path
 
-# Paths
-PROJECT_ROOT = Path.cwd().resolve().parent
+# Paths. The repo root is derived from this file (src/favorita/config.py), so
+# scripts, tests and notebooks resolve the same paths from any working directory.
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DATA_DIR = PROJECT_ROOT / "data"
 RAW_DATA_DIR = DATA_DIR / "raw"
 CONFIG_DIR = PROJECT_ROOT / "config"
