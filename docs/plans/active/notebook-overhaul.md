@@ -91,7 +91,8 @@ Order is chosen so each expensive run happens once.
 - [x] 3b. R4 re-run: no step kept; final = v1 LightGBM G5 0.3915 (folds 1-4 0.3874, fold 5 0.4079 vs LWP 0.5244); serving switched + retrained (7febf00)
 - [x] 4. 03 / 04 re-execution and text (8b0c908, 01a7d3f)
 - [x] 5. 01 restructure, 00 data dictionary (ee6ce37, 33feb84)
-- [ ] 6. README, branch review, hand off for PR
+- [x] 6. README/SPEC (ad15e3b, c8c0f28); final independent review: all notebooks 4-5 on A-H, numbers consistent; round-1 fixes (1544237)
+- [ ] 7. User: CLAUDE.md horizon line; push branch + PR
 
 ## Decisions
 
@@ -141,4 +142,11 @@ Order is chosen so each expensive run happens once.
 
 ## Result
 
-(to fill in before moving to completed)
+Branch `fix/horizon-16` (not pushed). `uv run pytest -q`: 225 passed.
+- Horizon 16 everywhere in code/notebooks/README/SPEC (CLAUDE.md parked for the user).
+- Final model v1 LightGBM G5: 0.3874 vs 0.4154 (log weekday profile) on folds 1-4,
+  0.4079 vs 0.5244 on fold 5; 5 x 16-day folds 2017-05-28..08-15.
+- Measured negative results: weekday-aligned cutoffs, 7 EDA features (R10), zero rule, G6,
+  Optuna, Ridge+LightGBM blend: none passed the 0.002 tie band on folds 1-4.
+- Limits: one 16-day holdout, correlated folds, early design choices saw an overlapping
+  15-day fold, no Kaggle score, no prediction intervals.
