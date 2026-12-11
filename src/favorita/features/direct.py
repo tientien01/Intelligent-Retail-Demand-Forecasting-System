@@ -18,6 +18,7 @@ from collections.abc import Iterable, Sequence
 import numpy as np
 import pandas as pd
 
+from ..config import HORIZON
 from .grid import build_daily_matrix, daily_series, day_offsets, history_matrices
 from .long_lag import SORT_COLS, add_known_in_advance
 
@@ -32,11 +33,19 @@ def training_cutoffs(
     train_end,
     n_cutoffs: int = 52,
     step_days: int = 7,
-    horizon: int = 15,
+    horizon: int = HORIZON,
 ) -> list[pd.Timestamp]:
-    """Ascending cutoffs ``step_days`` apart; the last is ``train_end - horizon`` days."""
+    """Ascending cutoffs ``step_days`` apart; the last is ``train_end - 7 * ceil(horizon / 7)`` days.
 
-    last = pd.Timestamp(train_end) - pd.Timedelta(days=horizon)
+    The offset is the smallest whole number of weeks that covers the horizon, so
+    every training window ends on or before ``train_end`` and, with weekly steps,
+    every training cutoff falls on the same weekday as the forecast cutoff
+    ``train_end``: a feature read "at the cutoff" (e.g. last day's sales) then
+    has the same weekday in training and at forecast time.
+    """
+
+    offset = 7 * int(np.ceil(horizon / 7))
+    last = pd.Timestamp(train_end) - pd.Timedelta(days=offset)
     return [last - pd.Timedelta(days=step_days * (n_cutoffs - 1 - i)) for i in range(n_cutoffs)]
 
 
@@ -193,7 +202,7 @@ def _build_direct(
     actual_df: pd.DataFrame,
     cutoffs: Sequence,
     *,
-    horizon: int = 15,
+    horizon: int = HORIZON,
     stores_df: pd.DataFrame | None = None,
     holidays_df: pd.DataFrame | None = None,
     oil_df: pd.DataFrame | None = None,
@@ -216,7 +225,7 @@ def build_asof_features(
     df: pd.DataFrame,
     cutoff,
     *,
-    horizon: int = 15,
+    horizon: int = HORIZON,
     stores_df: pd.DataFrame | None = None,
     holidays_df: pd.DataFrame | None = None,
     oil_df: pd.DataFrame | None = None,

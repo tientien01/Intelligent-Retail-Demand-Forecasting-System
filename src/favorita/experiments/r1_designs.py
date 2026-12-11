@@ -1,7 +1,7 @@
 """R1: compare design A (long lags) and design B (cutoff-anchored direct).
 
 Runs every registered baseline and LightGBM with each design on the same
-rolling-origin folds (15-day horizon), then writes:
+rolling-origin folds (16-day horizon), then writes:
 
 - ``fold_metrics.csv``: one row per model and fold
 - ``predictions.parquet``: every validation prediction, with ``horizon_day``
@@ -24,12 +24,12 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from favorita.config import HORIZON
 from favorita.evaluation.metrics import calculate_rmsle
 from favorita.features.presets import build_fold_dataset
 from favorita.pipeline import run_model_across_folds
 from favorita.validation.folds import build_validation_folds
 
-HORIZON = 15
 BASELINES = {
     "global_mean": {},
     "naive": {},

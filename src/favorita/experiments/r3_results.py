@@ -1,6 +1,6 @@
 """R3: honest results table on leakage-free features.
 
-Runs, on the same rolling-origin folds (15-day horizon):
+Runs, on the same rolling-origin folds (16-day horizon):
 
 - the 8 baselines on raw date slices;
 - LightGBM and Ridge on design B (cutoff-anchored direct features), once per
@@ -14,7 +14,7 @@ column subset of it. Outputs in ``--out``:
 - ``fold_metrics.csv``: one row per model and fold
 - ``summary.csv``: mean, std (ddof=1), min and max RMSLE across folds, and the
   change vs the best baseline (absolute and %)
-- ``rmsle_by_horizon.csv``: RMSLE per horizon day 1..15 (folds pooled), one
+- ``rmsle_by_horizon.csv``: RMSLE per horizon day 1..16 (folds pooled), one
   column per model
 - ``predictions.parquet``: every validation prediction, with ``horizon_day``
 
@@ -34,13 +34,13 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from favorita.config import HORIZON
 from favorita.evaluation.metrics import calculate_rmsle
 from favorita.experiments.r1_designs import BASELINES, load_raw, run_baselines
 from favorita.features.presets import build_fold_dataset
 from favorita.pipeline import add_horizon_day, run_fold
 from favorita.validation.folds import build_validation_folds
 
-HORIZON = 15
 N_FOLDS = 5
 N_CUTOFFS = 52
 STEP_DAYS = 7

@@ -35,7 +35,7 @@ GROUP_COLS = [
 
 
 # Validation settings
-HORIZON = 15
+HORIZON = 16  # Kaggle test set: 2017-08-16 .. 2017-08-31
 N_SPLITS = 5
 GAP = 0
 RANDOM_SEED = 42

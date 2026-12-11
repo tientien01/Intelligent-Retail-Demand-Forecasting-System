@@ -1,0 +1,120 @@
+# Execution Plan: Notebook overhaul (00-04) after the 2026-12-11 review
+
+Date: 2026-12-11
+
+## Status
+
+Active
+
+## Outcome
+
+Notebooks 00-04 and the README tell one consistent, leak-free story on a 16-day horizon:
+every finding from the five-reviewer audit (2026-12-11) is either fixed or written down as a
+known limitation, every score names its baseline and validation window, and `uv run pytest -q`
+passes.
+
+## Context
+
+- Authority: `CLAUDE.md` (no leakage, time-based split, score names baseline + window).
+- Review findings: five read-only reviews of 01, 02a/02b, 03, 04 and the series as a whole
+  (session of 2026-12-11; the key items are copied into Approach below).
+- Earlier deferred plan (memory `project-pending-horizon16-and-02-rewrite`): Part 1 horizon 16,
+  Part 2 rewrite 02 as leak-free EDA-driven experiments. This plan absorbs both.
+- Code: `src/favorita/config.py:38`, `features/direct.py:31-40` (`training_cutoffs`),
+  `experiments/r1_designs.py`, `r3_results.py`, `r4_ablation.py`, `serving.py`, `tuning/`.
+
+## Scope
+
+In scope:
+
+- HORIZON 15 -> 16 everywhere (one constant), training cutoffs aligned to the forecast weekday.
+- Re-run R3 and R4; re-execute 03 and 04; retrain the serving model.
+- Replace 02a/02b with one leak-free `02_feature_experiments.ipynb` driven by a tested runner.
+- Fairness fixes in R4: Ridge alpha search, ensemble weight chosen without the holdout,
+  `n_estimators` (or early stopping) in the Optuna space.
+- 04: promo / zero-actual breakdowns, worst-series table, residual plot, error in units,
+  explicit "no prediction intervals" limitation, corrected Finding 3.
+- 01: title, goal, TOC, "finding -> decision -> where used" table, number fixes, figure fix,
+  appendix for raw/duplicate cells, real validation scheme in 10.2.10.
+- 00 -> `00_data_dictionary.ipynb`.
+- README: linked notebook table with headline results, glossary, updated numbers.
+
+Out of scope:
+
+- Kaggle submission (user decision 2026-12-11).
+- Prediction intervals / quantile models (listed as future work only).
+- New model families beyond Ridge / LightGBM / baselines.
+
+## Approach
+
+Order is chosen so each expensive run happens once.
+
+1. **Horizon + cutoff alignment** (branch `fix/horizon-16`).
+   Test-author first: tests that training cutoffs fall on the same weekday as `train_end`,
+   that `cutoff + horizon <= train_end`, and that HORIZON is 16 in config, serving, CLI/API.
+   Then one constant `config.HORIZON = 16`; last training cutoff = `train_end - 7*ceil(h/7)`
+   (21 days for h=16). Re-run R3 (~20 min). Record old vs new numbers.
+2. **New 02 feature experiments** (branch from 1). Runner in `src/favorita/experiments/`
+   with tests; same folds, rows and baseline (log weekday profile) as 03; one change per step
+   on top of LightGBM G5 design B, keep rule written before results. Candidates from EDA:
+   drop leading zeros / closures / dead series from training; pay-cycle features; relative
+   promotion; earthquake flag + MEATS store-39 cap; Ridge-only one-hot weekday/day-of-month.
+   Notebook only reads artifacts; feature dictionary with leakage status per group.
+   02a/02b removed (stay in git history).
+3. **R4 fairness + re-run** (branch from 2). Ridge alpha search, ensemble weight picked
+   on selection folds only, trees in the Optuna space; kept 02 features enter the chain.
+   Re-run R4 (~1-1.5 h). Paired per-fold delta tables. Retrain serving model.
+4. **03 and 04 text** after re-execution: holdout wording, runtime column, figure titles,
+   new 04 breakdowns and corrected findings.
+5. **01 and 00**: structure, summary table, number fixes, appendix, data dictionary.
+6. **README**: notebook table, glossary, numbers; independent branch review; then HALT for
+   push / PR (needs the user).
+
+## Risks And Recovery
+
+- Numbers may get worse after the fixes. That is the honest result; report old vs new.
+- Compute time (~2 h total): runs go in the background; a bad run is discarded by
+  re-running, never by editing numbers.
+- Notebook JSON edits can break outputs: edit with scripts, re-execute top to bottom, diff.
+- Rollback: each phase is its own branch and commits; nothing touches `main` without a PR.
+
+## Progress
+
+- [ ] 1. Horizon 16 + cutoff alignment, tests, R3 re-run
+- [ ] 2. 02 feature experiments (runner + tests + notebook), remove 02a/02b
+- [ ] 3. R4 fairness changes + re-run, serving retrain
+- [ ] 4. 03 / 04 re-execution and text
+- [ ] 5. 01 restructure, 00 data dictionary
+- [ ] 6. README, branch review, hand off for PR
+
+## Decisions
+
+- 2026-12-11 (user): fix horizon 16 and cutoff weekday now, before any text fix.
+- 2026-12-11 (user): rewrite 02a/02b as one leak-free 02 notebook.
+- 2026-12-11 (user): no Kaggle submission.
+- 2026-12-11 (user): 00 becomes `00_data_dictionary.ipynb`.
+- 2026-12-11 (auto): one R4 run at the end of phase 3, after the 02 features are decided —
+  avoids running Optuna twice.
+
+- 2026-12-11 (user): plan approved (Gate 1).
+- 2026-12-11 (user): every keep/drop decision in 02 and R4 (features, steps, Optuna,
+  ensemble weight) uses folds 1-4 only; fold 5 is reported, never used to decide.
+- 2026-12-11 (auto): last training cutoff = `train_end - 7*ceil(h/7)` (21 days for h=16) —
+  same weekday as the forecast cutoff; costs 5 days of the most recent training targets.
+- 2026-12-11 (auto): old R3/R4 outputs copied to `artifacts/r3_h15_baseline`,
+  `artifacts/r4_h15_baseline` for the old-vs-new comparison.
+
+## Needs your input
+
+- (none open)
+
+## Validation
+
+- Focused proof: new tests for HORIZON and cutoff weekday; runner tests for 02.
+- End-to-end proof: R3/R4 summaries re-generated; notebooks 01-04 executed top to bottom
+  with no errors; every score in README matches an artifact.
+- Done command: `uv run pytest -q`
+
+## Result
+
+(to fill in before moving to completed)

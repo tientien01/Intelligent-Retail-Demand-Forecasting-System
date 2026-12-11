@@ -2,7 +2,7 @@
 
 Source: docs/plans/active/r4-measured-improvement.md, "Contracts (Lead,
 2026-12-10)" item 4. The default conftest panel has only 120 days, so the
-value and leakage checks use a longer panel (2 stores x 2 families x 420
+value and leakage checks use a longer panel (2 stores x 2 families x 430
 days) to reach back 364+ days.
 """
 
@@ -15,7 +15,7 @@ from favorita.validation.folds import build_validation_folds
 
 from favorita.config import HORIZON
 N_CUTOFFS = 4
-LONG_DAYS = 420
+LONG_DAYS = 430  # 364+ days back from the earliest training date (cutoff offset 21 days)
 G6 = {"sales_ly", "sales_ly_mean_7", "family_mean_28", "store_mean_28"}
 FRAME_KEYS = ["cutoff", "date", "store_nbr", "family"]
 

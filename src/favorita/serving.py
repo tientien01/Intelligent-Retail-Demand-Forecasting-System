@@ -1,4 +1,4 @@
-"""Train the final model and forecast the next 15 days (SPEC R9).
+"""Train the final model and forecast the next 16 days (SPEC R9).
 
 Training and forecasting call the same feature code (``features.presets``,
 design B "direct"), and the forecast table is cast to the exact column
@@ -18,6 +18,7 @@ import joblib
 import numpy as np
 import pandas as pd
 
+from .config import HORIZON
 from .experiments.r1_designs import load_raw
 from .experiments.r3_results import cumulative_features
 from .features.presets import build_fold_dataset, build_fold_features
@@ -27,7 +28,6 @@ MODEL_NAME = "lightgbm_B_direct_G5_optuna"
 FEATURE_GROUP = "G5"
 N_CUTOFFS = 52
 STEP_DAYS = 7
-HORIZON = 15
 
 # R4 step 4: Optuna best trial on folds 1-4, refit with 500 trees
 # (artifacts/r4/best_params.json, "refit_params").
@@ -164,7 +164,7 @@ def build_forecast_features(data: dict, test: pd.DataFrame, metadata: dict) -> p
 
 
 def forecast(model, metadata: dict, data: dict, test: pd.DataFrame, cutoff=None) -> pd.DataFrame:
-    """15-day forecast for every store x family in ``test``, clipped at 0.
+    """16-day forecast for every store x family in ``test``, clipped at 0.
 
     A series with no sales history before the cutoff gets 0 (design B has no
     row for it). ``cutoff``, when given, must be the model's training cutoff.

@@ -70,7 +70,7 @@ def create_app(forecast_dir: Path) -> FastAPI:
     store = ForecastStore(forecast_dir)
     app = FastAPI(
         title="Favorita demand forecast",
-        description="15-day sales forecasts per store and product family, computed in batch.",
+        description="16-day sales forecasts per store and product family, computed in batch.",
     )
 
     @app.get("/health")

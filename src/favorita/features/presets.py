@@ -13,6 +13,7 @@ from .history import (
     prepare_panel,
     restore_panel_order,
 )
+from ..config import HORIZON
 from .direct import _build_direct, training_cutoffs
 from .grid import mask_after
 from .long_lag import build_long_lag_features
@@ -84,7 +85,7 @@ def build_fold_features(
     train_end: pd.Timestamp,
     *,
     design: str = "direct",
-    horizon: int = 15,
+    horizon: int = HORIZON,
     stores_df: pd.DataFrame | None = None,
     holidays_df: pd.DataFrame | None = None,
     oil_df: pd.DataFrame | None = None,
@@ -122,7 +123,7 @@ def build_fold_dataset(
     design: str,
     n_cutoffs: int = 52,
     step_days: int = 7,
-    horizon: int = 15,
+    horizon: int = HORIZON,
     stores_df: pd.DataFrame | None = None,
     holidays_df: pd.DataFrame | None = None,
     oil_df: pd.DataFrame | None = None,
