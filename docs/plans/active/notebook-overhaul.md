@@ -86,9 +86,9 @@ Order is chosen so each expensive run happens once.
 - [x] 1d. R3 re-run with final cutoff rule: LightGBM G5 0.3915 vs LWP 0.4372 (5x16 days, 2017-05-28..08-15)
 - [x] 2a. R10 runner + R4 fairness code + tests (merged, 216 passed)
 - [x] 2b. Independent review (no leakage; H1 stale R3 handled by run order). R10 run: no EDA step kept (best rel_promo -0.0009 on folds 1-4)
-- [ ] 2c. 02 notebook, remove 02a/02b
+- [x] 2c. 02 notebook, remove 02a/02b (60d03a3)
 - [x] 3a. R4 fairness code (merged with R10)
-- [ ] 3b. R4 re-run (Optuna timeout 3600 s), serving retrain
+- [x] 3b. R4 re-run: no step kept; final = v1 LightGBM G5 0.3915 (folds 1-4 0.3874, fold 5 0.4079 vs LWP 0.5244); serving switched + retrained (7febf00)
 - [ ] 4. 03 / 04 re-execution and text
 - [x] 5. 01 restructure, 00 data dictionary (ee6ce37, 33feb84)
 - [ ] 6. README, branch review, hand off for PR
@@ -121,6 +121,10 @@ Order is chosen so each expensive run happens once.
   folds 1-4 mean 0.3893 aligned vs 0.3874 with `train_end - horizon` (+0.0019, inside the tie band,
   and worse); fold 5 0.4170 vs 0.4079. Inferred cause: aligned rule drops the 5 most recent
   training days. Reverted; tests now pin `last = train_end - horizon`.
+
+- 2026-12-11 (auto): final model = v1 LightGBM G5, not Optuna. Optuna was -0.0015 on folds 1-4
+  (inside the 0.002 tie band) and better on fold 5 (0.4047 vs 0.4079), but adopting it after
+  seeing the holdout would break the user's fold-5 rule. Reported in 03 as "tried, not kept".
 
 ## Needs your input
 

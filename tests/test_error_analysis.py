@@ -6,9 +6,15 @@ import pytest
 
 from favorita.evaluation.error_analysis import (
     add_day_flags,
+    add_promo_flag,
     add_volume_bucket,
+    between_group_share,
+    business_metrics,
     compare_models,
+    error_table,
+    fold_summary,
     rmsle_by,
+    worst_series,
 )
 from favorita.evaluation.metrics import calculate_rmsle
 
@@ -211,3 +217,121 @@ def test_compare_models_delta(pred):
 def test_compare_models_rejects_mismatched_keys(pred):
     with pytest.raises(ValueError):
         compare_models(pred, pred.iloc[:-1], "family")
+
+
+# --- add_promo_flag -------------------------------------------------------------
+
+
+def test_promo_flag_matches_target_day_and_fills_missing(pred):
+    train = pd.DataFrame({
+        "date": pd.to_datetime(["2017-08-01", "2017-08-01", "2017-08-02"]),
+        "store_nbr": [1, 1, 2],
+        "family": ["A", "B", "A"],
+        "sales": [0.0, 0.0, 0.0],
+        "onpromotion": [3.0, 0.0, 1.0],
+    })
+    out = add_promo_flag(pred, train)
+    assert out["onpromotion"].tolist() == [3.0, 0.0, 1.0, 0.0]  # (2, B) has no row -> 0
+    assert out["on_promo"].tolist() == [True, False, True, False]
+    pd.testing.assert_frame_equal(out[pred.columns], pred)
+
+
+# --- error_table / fold_summary ---------------------------------------------------
+
+
+def test_error_table_combines_both_models(pred):
+    baseline = pred.assign(y_pred_clipped=pred["y_true"] + 1.0)
+    table = error_table(pred, baseline, "family").set_index("family")
+    assert table["row_share"].sum() == pytest.approx(1.0)
+    assert table["sq_err_share"].sum() == pytest.approx(1.0)
+    assert table.loc["A", "bias"] == pytest.approx(60.0 / 110.0 - 1.0)
+    assert (table["delta"] == table["rmsle_model"] - table["rmsle_baseline"]).all()
+
+
+def _two_folds(pred):
+    second = pred.assign(fold_id=2, y_pred_clipped=pred["y_true"])  # perfect fold
+    return pd.concat([pred, second], ignore_index=True)
+
+
+def test_fold_summary_rows(pred):
+    model = _two_folds(pred)
+    baseline = model.assign(y_pred_clipped=model["y_true"] + 1.0)
+    table = fold_summary(model, baseline, holdout_fold=2)
+    fold1 = calculate_rmsle(pred["y_true"], pred["y_pred_clipped"])
+    assert table.loc["fold 1", "rmsle_model"] == pytest.approx(fold1)
+    assert table.loc["holdout fold", "rmsle_model"] == pytest.approx(0.0)
+    assert table.loc["selection folds (mean)", "rmsle_model"] == pytest.approx(fold1)
+    assert table.loc["all folds (mean)", "rmsle_model"] == pytest.approx(fold1 / 2)
+    pooled = calculate_rmsle(model["y_true"], model["y_pred_clipped"])
+    assert table.loc["pooled", "rmsle_model"] == pytest.approx(pooled)
+    assert table.loc["fold 1", "relative_gain"] == pytest.approx(
+        1 - table.loc["fold 1", "rmsle_model"] / table.loc["fold 1", "rmsle_baseline"]
+    )
+
+
+def test_fold_summary_rejects_unknown_holdout(pred):
+    with pytest.raises(ValueError):
+        fold_summary(pred, pred, holdout_fold=5)
+
+
+# --- business_metrics -------------------------------------------------------------
+
+
+def test_business_metrics_units(pred):
+    row = business_metrics(pred).iloc[0]
+    # errors: 0, +5, -50, 0 -> abs 55 over actual 113
+    assert row["n_rows"] == 4
+    assert row["mae"] == pytest.approx(55 / 4)
+    assert row["wape"] == pytest.approx(55 / 113)
+    assert row["bias"] == pytest.approx(68 / 113 - 1)
+    assert row["under_units"] == pytest.approx(50.0)
+    assert row["over_units"] == pytest.approx(5.0)
+
+
+def test_business_metrics_by_group(pred):
+    table = business_metrics(pred, "family").set_index("family")
+    assert table.loc["B", "under_units"] == pytest.approx(0.0)
+    assert table.loc["B", "over_units"] == pytest.approx(5.0)
+    assert table.loc["A", "wape"] == pytest.approx(50 / 110)
+
+
+# --- between_group_share ------------------------------------------------------------
+
+
+def test_between_group_share_bounds():
+    # Group A always exact, group B always off by the same amount -> all variance between groups.
+    frame = _pred([
+        (1, "2017-08-01", 1, "A", 1.0, 1.0),
+        (1, "2017-08-02", 1, "A", 2.0, 2.0),
+        (1, "2017-08-01", 1, "B", 0.0, np.e - 1),
+        (1, "2017-08-02", 1, "B", 0.0, np.e - 1),
+    ])
+    assert between_group_share(frame, "family") == pytest.approx(1.0)
+    assert between_group_share(frame, "date") == pytest.approx(0.0)
+
+
+def test_between_group_share_zero_when_no_variation(pred):
+    perfect = pred.assign(y_pred_clipped=pred["y_true"])
+    assert between_group_share(perfect, "family") == 0.0
+
+
+# --- worst_series -------------------------------------------------------------------
+
+
+def test_worst_series_ranks_and_describes(pred):
+    model = _two_folds(pred)
+    table = worst_series(model, n=2)
+    assert len(table) == 2
+    assert table["rmsle"].is_monotonic_decreasing
+    top = table.iloc[0]
+    # (1, B): never sells; fold 1 predicts 5, fold 2 is exact.
+    assert (top["store_nbr"], top["family"]) == (1, "B")
+    assert top["worst_fold"] == 1
+    assert top["actual_mean"] == pytest.approx(0.0)
+    assert top["pred_mean"] == pytest.approx(2.5)
+    assert top["zero_share"] == pytest.approx(1.0)
+    assert np.isnan(top["bias"])
+    second = table.iloc[1]
+    # (2, A): fold 1 predicts 50 for 100.
+    assert (second["store_nbr"], second["family"]) == (2, "A")
+    assert second["pred_mean"] == pytest.approx(75.0)
