@@ -237,7 +237,7 @@ Reproduce every reported number, in order (times from one 8-thread laptop run):
 ```bash
 uv run python -m favorita.experiments.r3_results               # ~27 min (measured): baselines, Ridge, LightGBM -> artifacts/r3/
 uv run python -m favorita.experiments.r10_feature_experiments  # ~35 min (measured): EDA feature steps -> artifacts/r10/
-uv run python -m favorita.experiments.r4_ablation              # ~81 min (measured), mostly Optuna -> artifacts/r4/
+uv run python -m favorita.experiments.r4_ablation --r10-dir artifacts/r10 --timeout 3600  # ~81 min (measured), mostly Optuna -> artifacts/r4/
 uv run favorita train                                          # ~1 min: final model -> artifacts/models/ (needed by notebook 04)
 ```
 
