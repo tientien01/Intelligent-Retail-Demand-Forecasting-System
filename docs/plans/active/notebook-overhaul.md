@@ -81,11 +81,16 @@ Order is chosen so each expensive run happens once.
 ## Progress
 
 - [x] 1a. Horizon 16 + cutoff alignment + tests (c419bc9)
-- [ ] 1b. R3 re-run, old vs new numbers
-- [ ] 2. 02 feature experiments (runner + tests + notebook), remove 02a/02b
-- [ ] 3. R4 fairness changes + re-run, serving retrain
+- [x] 1b. R3 re-run at h16 (LightGBM G5 0.3948 vs LWP 0.4372; old h15: 0.3924 vs 0.4348)
+- [x] 1c. Cutoff alignment measured and reverted (+0.0019 on folds 1-4)
+- [x] 1d. R3 re-run with final cutoff rule: LightGBM G5 0.3915 vs LWP 0.4372 (5x16 days, 2017-05-28..08-15)
+- [x] 2a. R10 runner + R4 fairness code + tests (merged, 216 passed)
+- [x] 2b. Independent review (no leakage; H1 stale R3 handled by run order). R10 run: no EDA step kept (best rel_promo -0.0009 on folds 1-4)
+- [ ] 2c. 02 notebook, remove 02a/02b
+- [x] 3a. R4 fairness code (merged with R10)
+- [ ] 3b. R4 re-run (Optuna timeout 3600 s), serving retrain
 - [ ] 4. 03 / 04 re-execution and text
-- [ ] 5. 01 restructure, 00 data dictionary
+- [x] 5. 01 restructure, 00 data dictionary (ee6ce37, 33feb84)
 - [ ] 6. README, branch review, hand off for PR
 
 ## Decisions
@@ -111,6 +116,11 @@ Order is chosen so each expensive run happens once.
   `n_estimators` in the Optuna space with a median pruner instead of early stopping.
 - 2026-12-11 (auto): R4 keep rule loses its fold-5 veto (user's folds 1-4 rule); shared
   `experiments/ablation.py` used by R10 and R4.
+
+- 2026-12-11 (auto, measured): weekday-aligned training cutoffs rejected — LightGBM G5 at h16,
+  folds 1-4 mean 0.3893 aligned vs 0.3874 with `train_end - horizon` (+0.0019, inside the tie band,
+  and worse); fold 5 0.4170 vs 0.4079. Inferred cause: aligned rule drops the 5 most recent
+  training days. Reverted; tests now pin `last = train_end - horizon`.
 
 ## Needs your input
 
