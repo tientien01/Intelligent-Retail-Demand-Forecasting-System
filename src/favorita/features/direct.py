@@ -27,6 +27,10 @@ HISTORY_WINDOWS = (7, 14, 28, 56)
 # G6 (R4): same weekday last year, and a 7-day window centred on it.
 LAST_YEAR_DAYS = 364
 LAST_YEAR_WINDOW = tuple(range(LAST_YEAR_DAYS - 3, LAST_YEAR_DAYS + 4))  # 361 .. 367
+# R10: relative promotion windows, and the April 2016 earthquake (Manabi).
+REL_PROMO_WINDOWS = (28, 56)
+QUAKE_START, QUAKE_END = pd.Timestamp("2016-04-16"), pd.Timestamp("2016-04-30")
+QUAKE_HISTORY_DAYS = 56
 
 
 def training_cutoffs(
@@ -60,6 +64,7 @@ class _DirectContext:
         oil_df: pd.DataFrame | None,
         transactions_df: pd.DataFrame | None,
         windows: Iterable[int],
+        rel_promo: bool = False,
     ):
         history = history_df.copy()
         history["date"] = pd.to_datetime(history["date"])
@@ -87,6 +92,17 @@ class _DirectContext:
             promo = actual["onpromotion"].fillna(0).to_numpy(dtype="float64")
             self.promo[rows[keep], cols[keep]] = promo[keep]
 
+        # R10 rel_promo: mean onpromotion over the W days ending at each day
+        # (days without a row are skipped); read at the cutoff row only.
+        self.promo_mean: dict[int, np.ndarray] = {}
+        if rel_promo:
+            observed = np.full((self.n_days, n_series), np.nan, dtype="float64")
+            if "onpromotion" in actual.columns:
+                observed[rows[keep], cols[keep]] = promo[keep]
+            frame = pd.DataFrame(observed)
+            for window in REL_PROMO_WINDOWS:
+                self.promo_mean[window] = frame.rolling(window, min_periods=1).mean().to_numpy()
+
         self.trans: dict[int, np.ndarray] = {}
         if transactions_df is not None and "transactions" in transactions_df.columns:
             trans = transactions_df.groupby(["date", "store_nbr"], as_index=False)["transactions"].sum()
@@ -107,10 +123,23 @@ class _DirectContext:
             self.oil["oil_last"] = price.to_numpy()
             self.oil["oil_mean_28"] = price.rolling(28, min_periods=1).mean().to_numpy()
 
-    def frame_for(self, cutoff: pd.Timestamp, horizon: int, encodings: bool = False) -> pd.DataFrame:
+    def frame_for(
+        self,
+        cutoff: pd.Timestamp,
+        horizon: int,
+        encodings: bool = False,
+        rel_promo: bool = False,
+        quake: bool = False,
+    ) -> pd.DataFrame:
         """History part of the as-of frame for one cutoff (no calendar/holidays yet).
 
         ``encodings=True`` adds the G6 columns (see ``_encodings``).
+        ``rel_promo=True`` adds ``rel_promo_W``: onpromotion on the target date
+        divided by the series' mean onpromotion over the W days ending at the
+        cutoff (NaN when that mean is 0 or undefined); the context must be
+        built with ``rel_promo=True``. ``quake=True`` adds
+        ``quake_in_history_56``: 1 when the 56 days ending at the cutoff
+        overlap the April 2016 earthquake window.
         """
 
         cutoff = pd.Timestamp(cutoff)
@@ -149,6 +178,19 @@ class _DirectContext:
         if encodings:
             for name, values in self._encodings(ci, horizon, active, s, target_day).items():
                 out[name] = values
+        if rel_promo:
+            if not self.promo_mean:
+                raise ValueError("rel_promo=True needs a context built with rel_promo=True")
+            target_promo = self.promo[target_day, s].astype("float64")
+            for window, means in self.promo_mean.items():
+                mean = means[ci, s]
+                with np.errstate(all="ignore"):
+                    ratio = np.where(np.isfinite(mean) & (mean != 0), target_promo / mean, np.nan)
+                out[f"rel_promo_{window}"] = ratio.astype("float32")
+        if quake:
+            history_start = cutoff - pd.Timedelta(days=QUAKE_HISTORY_DAYS - 1)
+            flag = int(history_start <= QUAKE_END and cutoff >= QUAKE_START)
+            out["quake_in_history_56"] = np.int8(flag)
         return out
 
     def _encodings(
@@ -209,11 +251,15 @@ def _build_direct(
     transactions_df: pd.DataFrame | None = None,
     windows: Iterable[int] = HISTORY_WINDOWS,
     encodings: bool = False,
+    rel_promo: bool = False,
+    quake: bool = False,
 ) -> pd.DataFrame:
     cutoffs = [pd.Timestamp(c) for c in cutoffs]
     end = max(cutoffs) + pd.Timedelta(days=horizon)
-    context = _DirectContext(history_df, actual_df, end, oil_df, transactions_df, windows)
-    frames = [context.frame_for(c, horizon, encodings=encodings) for c in cutoffs]
+    context = _DirectContext(history_df, actual_df, end, oil_df, transactions_df, windows, rel_promo=rel_promo)
+    frames = [
+        context.frame_for(c, horizon, encodings=encodings, rel_promo=rel_promo, quake=quake) for c in cutoffs
+    ]
     del context
     out = pd.concat(frames, ignore_index=True)
     del frames
