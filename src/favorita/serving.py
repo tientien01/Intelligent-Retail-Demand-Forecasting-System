@@ -5,8 +5,8 @@ design B "direct"), and the forecast table is cast to the exact column
 dtypes and category sets recorded at training time, so train and serve
 encode features identically.
 
-The final model is the R4 winner: LightGBM on feature group G5 with the
-Optuna refit parameters. Its validation score is copied from the R4
+The final model is the R4 result: LightGBM on feature group G5 with the
+R3 parameters (no R4 step passed the keep rule). Its validation score is copied from the R4
 ablation (README), because ``artifacts/r4/`` is not committed.
 """
 
@@ -20,41 +20,30 @@ import pandas as pd
 
 from .config import HORIZON
 from .experiments.r1_designs import load_raw
-from .experiments.r3_results import cumulative_features
+from .experiments.r3_results import N_ESTIMATORS, cumulative_features, lightgbm_params
 from .features.presets import build_fold_dataset, build_fold_features
 from .models.tree_based import LightGBMModel
 
-MODEL_NAME = "lightgbm_B_direct_G5_optuna"
+MODEL_NAME = "lightgbm_B_direct_G5"
 FEATURE_GROUP = "G5"
 N_CUTOFFS = 52
 STEP_DAYS = 7
 
-# R4 step 4: Optuna best trial on folds 1-4, refit with 500 trees
-# (artifacts/r4/best_params.json, "refit_params").
-REFIT_PARAMS = {
-    "n_estimators": 500,
-    "learning_rate": 0.027333789622053645,
-    "num_leaves": 185,
-    "min_child_samples": 28,
-    "feature_fraction": 0.5044068532854378,
-    "bagging_fraction": 0.7228998252029614,
-    "bagging_freq": 1,
-    "lambda_l2": 0.1508196260259841,
-    "random_state": 42,
-    "n_jobs": 8,
-    "log_target": True,
-    "verbose": -1,
-}
+# R4 (2026-12-11): no step beat v1 by more than the 0.002 tie band on folds 1-4
+# (Optuna -0.0015, zero rule -0.0002, blend -0.0001, G6 +0.0030), so the final
+# model is v1: LightGBM on G5 with the R3 parameters (500 trees).
+REFIT_PARAMS = lightgbm_params(N_ESTIMATORS)
 
-# README, R4 ablation: mean RMSLE over the five 15-day validation folds.
+# README / artifacts/r4/ablation.csv: RMSLE over the five 16-day validation folds.
 VALIDATION = {
-    "validation_rmsle": 0.3881,
-    "validation_rmsle_std": 0.0105,
-    "validation_window": "5 folds x 15 days, 2017-06-02 to 2017-08-15",
+    "validation_rmsle": 0.3915,
+    "validation_rmsle_std": 0.0109,
+    "validation_window": "5 folds x 16 days, 2017-05-28 to 2017-08-15",
     "baseline_name": "log_weekday_profile",
-    "baseline_rmsle": 0.4348,
+    "baseline_rmsle": 0.4372,
     "validation_note": (
-        "Optuna tuned on folds 1-4; fold 5 (2017-08-01 to 2017-08-15) is the holdout, RMSLE 0.4030. "
+        "Every modelling choice was made on folds 1-4 (RMSLE 0.3874); fold 5 "
+        "(2017-07-31 to 2017-08-15) is the untouched holdout: RMSLE 0.4079 vs 0.5244 for the baseline. "
         "Series with no sales before a cutoff are not scored; the forecast gives them 0."
     ),
 }
