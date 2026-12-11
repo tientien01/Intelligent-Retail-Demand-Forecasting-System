@@ -8,7 +8,7 @@ from favorita.models.baseline import LagBaseline
 from favorita.pipeline import run_model_across_folds
 from favorita.validation.folds import build_validation_folds
 
-HORIZON = 15
+from favorita.config import HORIZON
 
 
 def _lag_frames():

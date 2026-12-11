@@ -15,7 +15,7 @@ import pytest
 
 from favorita.validation.folds import build_validation_folds
 
-HORIZON = 15
+from favorita.config import HORIZON
 N_CUTOFFS = 4
 GROUPS = ["G1", "G2", "G3", "G4", "G5"]
 STORE_CATEGORY_COLUMNS = ["city", "state", "type", "cluster"]

@@ -1,6 +1,6 @@
 """Leakage regression tests for fold feature building (SPEC.md R1, R2).
 
-A forecast for the 15 days after ``train_end`` cannot know sales,
+A forecast for the HORIZON (16) days after ``train_end`` cannot know sales,
 transactions or oil prices from inside that window. So if every such value
 is changed, the features of the validation rows must stay exactly the same,
 for both feature designs.
@@ -13,7 +13,7 @@ from conftest import SORT_COLS, align, changed_columns, perturb_after
 from favorita.features import build_fold_features
 from favorita.validation.folds import build_validation_folds
 
-HORIZON_DAYS = 15
+from favorita.config import HORIZON as HORIZON_DAYS
 DESIGNS = ["long_lag", "direct"]
 
 

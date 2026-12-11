@@ -10,7 +10,7 @@ from conftest import N_DAYS, START, make_synthetic_data
 from favorita.api import create_app
 from favorita.cli import main
 
-HORIZON = 15
+from favorita.config import HORIZON
 CUTOFF = pd.Timestamp(START) + pd.Timedelta(days=N_DAYS - HORIZON - 1)
 SMALL = ["--n-cutoffs", "4", "--n-estimators", "5"]
 

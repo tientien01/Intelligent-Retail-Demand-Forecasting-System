@@ -13,7 +13,7 @@ from conftest import FAMILIES, STORES, changed_columns, perturb_after
 
 from favorita.validation.folds import build_validation_folds
 
-HORIZON = 15
+from favorita.config import HORIZON
 N_CUTOFFS = 4
 LONG_DAYS = 420
 G6 = {"sales_ly", "sales_ly_mean_7", "family_mean_28", "store_mean_28"}

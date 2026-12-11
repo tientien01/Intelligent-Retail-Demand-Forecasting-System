@@ -15,7 +15,7 @@ import pytest
 
 from favorita.validation.folds import build_validation_folds
 
-HORIZON = 15
+from favorita.config import HORIZON
 BASE_PARAMS = {
     "n_estimators": 5,
     "learning_rate": 0.1,
