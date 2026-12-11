@@ -27,19 +27,23 @@ get this, and why should I trust it?".
 
 Features are built once on the full training panel and folds are sliced
 afterwards (`src/favorita/features/presets.py`, notebook `02_*` cell 5).
-Inside a 15-day validation window, `sales_lag_1`, `sales_lag_7`,
+Inside a multi-day validation window, `sales_lag_1`, `sales_lag_7`,
 `sales_lag_14`, the rolling statistics and `transactions_lag_*` read actual
 values from earlier days of the same window. That turns the task into
 one-day-ahead forecasting, makes the comparison with the baselines unfair,
 and explains why the error "does not grow with horizon". The current best
-score (LightGBM F5, RMSLE 0.377) is therefore not a valid 15-day result.
+score (LightGBM F5, RMSLE 0.377) is therefore not a valid multi-day result.
 
 ## Requirements
 
 Each requirement lists its acceptance check. Scores always name the
 baseline and the validation window (CLAUDE.md).
 
-### R1. Leakage-free 15-day validation
+### R1. Leakage-free 16-day validation
+
+The horizon is 16 days, the full Kaggle test window (2017-08-16 → 2017-08-31).
+It was 15 until 2026-12-11, which left 2017-08-31 unforecast; every
+number was re-run at 16 days.
 
 Features for a validation row may use only data dated on or before that
 fold's `train_end`. Sales, transactions and their derivatives after the
@@ -52,8 +56,9 @@ Two designs, to be measured on the same folds; keep the better one:
   end at least 16 days before the target day.
 - **B. Cutoff-anchored (direct):** compute history features per fold from
   data masked after `train_end` ("as of the cutoff"), and add the horizon
-  `h = date − cutoff` (1–15) as a feature. Training rows are built the same
-  way from several earlier cutoffs.
+  `h = date − cutoff` (1–16) as a feature. Training rows are built the same
+  way from 52 weekly earlier cutoffs; the last is `train_end − 16`,
+  so every training target is on or before `train_end`.
 
 Accept when: features are built inside the fold loop or are provably
 cutoff-safe; the method is documented in the README.
@@ -67,16 +72,16 @@ passes after R1.
 
 ### R3. Honest results table
 
-Re-run on the same 5 folds (15-day horizon, windows 2017-06-02 →
-2017-08-15): global mean, naive, seasonal average, Ridge and LightGBM with
+Re-run on the same 5 folds (16-day horizon, windows 2017-05-28 →
+2017-08-15, 28,512 rows per fold): global mean, naive, seasonal average, Ridge and LightGBM with
 the incremental feature sets.
 
 Fairness and reproducibility fixes that come first:
 
 - **Lag baselines:** the lag baseline (`models/baseline.py`, then named
   `basline.py`) falls back to the
-  global mean on forecast days beyond `lag_days` (days 8–15 for `lag_7`,
-  day 15 for `lag_14`). Use the latest same-weekday value on or before the
+  global mean on forecast days beyond `lag_days` (days 8–16 for `lag_7`,
+  days 15–16 for `lag_14`). Use the latest same-weekday value on or before the
   cutoff instead. Every baseline (global mean, naive, lag_7/14/28,
   seasonal average, store × family mean) is printed in the table, so the
   "best baseline" choice can be audited.
@@ -101,7 +106,7 @@ Fairness and reproducibility fixes that come first:
 
 Accept when: the README table holds only post-R1 numbers, with RMSLE per
 model, the change versus the best baseline, the per-fold spread, and error
-by horizon day (1–15). The old 0.377 appears only in the "what I fixed"
+by horizon day (1–16). The old 0.377 appears only in the "what I fixed"
 note. Notebook 03 runs top to bottom on a fresh kernel.
 
 ### R4. Measured improvement
@@ -122,7 +127,7 @@ only if R9 is on schedule:
    N days before the cutoff.
 3. Target and series encodings that are cutoff-safe (store × family mean,
    day-of-week profile).
-4. Optuna tuning of LightGBM on folds 1–4, final check on fold 5. First fix
+4. Optuna tuning of LightGBM on folds 1–4, fold 5 reported only. First fix
    `tuning/optuna_runner.py`: it passes the string columns `model_name` and
    `model_family` to `log_metrics`, which casts every value to float and
    crashes on trial 0.
@@ -139,6 +144,11 @@ selection-fold mean and holdout fold), the delta versus v1 and versus the
 best baseline, and the per-fold spread; `fold_deltas.csv` holds the paired
 per-fold deltas versus the previous kept step. A step that does not help
 stays in the table as "not kept".
+
+Result (2026-12-11, `artifacts/r4/ablation.csv`): no step was kept, so the
+final model is v1 (folds 1–4 0.3874, fold 5 0.4079, baseline
+`log_weekday_profile` 0.4154 / 0.5244). The closest step, Optuna, was
+−0.0015 on folds 1–4, inside the tie band.
 
 ### R10. EDA-driven feature experiments
 
@@ -251,9 +261,10 @@ Accept when:
   2026-12-10; notebook outputs are refreshed when the notebooks are re-run);
 - tests cover fold boundaries (R2 plus at least one fold test);
 - repository layout is unambiguous:
-  - notebooks are renamed so the run order is clear
-    (`02a_features_ridge.ipynb`, `02b_features_lightgbm.ipynb`), and the
-    README states that `00_understanding_data` is the data dictionary;
+  - notebooks are numbered so the run order is clear, and the README
+    states which one is the data dictionary (now `00_data_dictionary`;
+    the leaky 02a/02b feature notebooks were later replaced by
+    `02_feature_experiments`, see R10);
   - `features/preprocess.py` (Ridge-only preprocessing) moves into
     `models/linear.py`;
   - `validation/contracts.py` is renamed to `validation/folds.py`, so it no
@@ -287,7 +298,7 @@ a fixed file to no users. They move to the README's "Next steps".
     model plus metadata (feature list, cutoff, package version, validation
     RMSLE and its baseline) to `artifacts/models/`;
   - `uv run favorita predict --cutoff 2017-08-15` builds cutoff-safe
-    features with the same code and writes the 15-day forecast for every
+    features with the same code and writes the 16-day forecast for every
     store × family to `artifacts/forecasts/`.
 - **Batch, not on-the-fly, inference:** the API serves the forecast file
   produced by `predict`. It then needs neither `train.csv` nor the feature
@@ -298,7 +309,7 @@ a fixed file to no users. They move to the README's "Next steps".
   `uv run uvicorn favorita.api:app`:
   - `GET /health`;
   - `GET /metadata`: model version, cutoff, validation RMSLE and baseline;
-  - `GET /forecast?store_nbr=1&family=DAIRY`: 15 dated forecasts; unknown
+  - `GET /forecast?store_nbr=1&family=DAIRY`: 16 dated forecasts; unknown
     store or family returns 404, invalid input returns 422.
 - **Tests:** `tests/test_api.py` uses FastAPI's `TestClient` with a tiny
   fixture forecast file, no real data; a train/serve parity test asserts
@@ -318,7 +329,7 @@ serves `/forecast` locally.
 
 By the deadline the author can answer, from the repo, without notes:
 
-- Why rolling-origin validation with a 15-day horizon, and not a random split?
+- Why rolling-origin validation with a 16-day horizon, and not a random split?
 - What was the leakage, how was it found, and what did fixing it cost?
 - Why RMSLE, and why train on `log1p(sales)`?
 - What does the model gain over the seasonal baseline, and where does it lose?
@@ -370,3 +381,9 @@ non-editable-install note on `PROJECT_ROOT` above no longer applies.
 2026-12-10: R5 done (notebook 04, figures in `docs/figures/`). R6: the
 author removed the CI badge from the README and from R6's acceptance check;
 CI itself still runs on every push and pull request.
+
+2026-12-11: horizon raised from 15 to 16 days (the full Kaggle test
+window) and every result re-run. The R4 keep rule lost its fold-5 veto:
+folds 1–4 decide every step and choice, fold 5 is reported only. R10
+added (no step kept); R4 kept no step, so v1 is the final and served
+model. Weekday-aligned training cutoffs were measured and rejected.

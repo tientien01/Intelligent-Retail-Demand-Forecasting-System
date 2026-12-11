@@ -89,7 +89,7 @@ Order is chosen so each expensive run happens once.
 - [x] 2c. 02 notebook, remove 02a/02b (60d03a3)
 - [x] 3a. R4 fairness code (merged with R10)
 - [x] 3b. R4 re-run: no step kept; final = v1 LightGBM G5 0.3915 (folds 1-4 0.3874, fold 5 0.4079 vs LWP 0.5244); serving switched + retrained (7febf00)
-- [ ] 4. 03 / 04 re-execution and text
+- [x] 4. 03 / 04 re-execution and text (8b0c908, 01a7d3f)
 - [x] 5. 01 restructure, 00 data dictionary (ee6ce37, 33feb84)
 - [ ] 6. README, branch review, hand off for PR
 
@@ -128,7 +128,9 @@ Order is chosen so each expensive run happens once.
 
 ## Needs your input
 
-- (none open)
+- [ ] 2026-12-12 — CLAUDE.md (authority) line 4 says "the 15 days after train ends"; code and
+  notebooks now use 16 (the Kaggle test set). Options: (a) change it to 16 days; (b) leave it.
+  Recommend (a): the authority file would otherwise contradict the code. Blocks: nothing.
 
 ## Validation
 
