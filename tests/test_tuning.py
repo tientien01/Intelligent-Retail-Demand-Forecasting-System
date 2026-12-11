@@ -182,3 +182,65 @@ def test_best_lightgbm_params_keeps_search_space_constants(data):
     for key, value in BASE_PARAMS.items():
         assert params[key] == value
     assert _manual_mean_rmsle(fold_data, columns, params) == pytest.approx(study.best_value, rel=1e-7)
+
+
+# --- Phase 2-3 contract item 10 ----------------------------------------------
+
+
+# Contract 10: the default space suggests n_estimators as an int in 200..1200, step 100
+def test_default_lightgbm_space_suggests_n_estimators():
+    import optuna
+
+    from favorita.tuning.optuna_runner import default_lightgbm_space
+
+    study = optuna.create_study(direction="minimize", sampler=optuna.samplers.RandomSampler(seed=0))
+    for _ in range(5):
+        trial = study.ask()
+        params = default_lightgbm_space(trial)
+        assert isinstance(params["n_estimators"], int)
+        assert 200 <= params["n_estimators"] <= 1200 and params["n_estimators"] % 100 == 0
+        dist = trial.distributions["n_estimators"]
+        assert isinstance(dist, optuna.distributions.IntDistribution)
+        assert (dist.low, dist.high, dist.step) == (200, 1200, 100)
+        study.tell(trial, 1.0)
+
+
+def _five_fold_data(data):
+    from favorita.features.presets import build_fold_dataset
+
+    folds = build_validation_folds(data.sales, n_folds=5, horizon_days=HORIZON)
+    fold_data, columns = [], None
+    for _, fold_row in folds.iterrows():
+        train_df, valid_df, columns = build_fold_dataset(
+            data.sales,
+            fold_row,
+            design="direct",
+            n_cutoffs=2,
+            step_days=7,
+            horizon=HORIZON,
+            stores_df=data.stores,
+        )
+        fold_data.append((fold_row, train_df, valid_df))
+    return fold_data, columns
+
+
+# Contract 10: tune_lightgbm fits and scores the selection folds (1-4) only; fold 5 is never used
+def test_tune_lightgbm_never_uses_holdout_fold(data, monkeypatch):
+    from favorita.tuning import optuna_runner, tune_lightgbm
+
+    fold_data, columns = _five_fold_data(data)
+    assert [int(row["fold_id"]) for row, _, _ in fold_data] == [1, 2, 3, 4, 5]
+
+    seen: list[int] = []
+    real_run_fold = optuna_runner.run_fold
+
+    def spy(*args, **kwargs):
+        seen.append(int(kwargs["fold_id"]) if "fold_id" in kwargs else int(args[0]))
+        return real_run_fold(*args, **kwargs)
+
+    monkeypatch.setattr(optuna_runner, "run_fold", spy)
+    study = tune_lightgbm(fold_data, columns, dict(BASE_PARAMS), n_trials=2, seed=0, search_space=lambda t: {})
+
+    assert seen, "run_fold never called"
+    assert set(seen) == {1, 2, 3, 4}
+    assert len(study.trials) == 2

@@ -1,8 +1,9 @@
 """R4 acceptance tests: ablation table from v1.
 
 Source: docs/plans/active/r4-measured-improvement.md, "Contracts (Lead,
-2026-12-10)" item 6, and the approved "kept" rule: lower 5-fold mean by more
-than 0.002 and not worse on fold 5.
+2026-12-10)" item 6. The "kept" rule is the Phase 2-3 one (contract
+2026-12-11 item 1): lower selection-fold (1..4) mean by more than 0.002; the
+holdout fold (5) is reported but never vetoes.
 """
 
 import numpy as np
@@ -21,8 +22,8 @@ FOLD_RMSLE = {
     "lightgbm_G5": ("lightgbm", [0.40] * 5),  # v1, mean 0.40
     "lgbm_zero": ("lightgbm", [0.39] * 5),  # 0.39 < 0.398, holdout 0.39 <= 0.40 -> kept
     "lgbm_g6": ("lightgbm", [0.389] * 5),  # 0.389 not < 0.388 (tie band) -> not kept
-    "lgbm_tuned": ("lightgbm", [0.37, 0.37, 0.37, 0.37, 0.395]),  # mean 0.375, holdout 0.395 > 0.39 -> not kept
-    "ensemble": ("ensemble", [0.38] * 5),  # 0.38 < 0.388, holdout 0.38 <= 0.39 -> kept
+    "lgbm_tuned": ("lightgbm", [0.37, 0.37, 0.37, 0.37, 0.395]),  # selection 0.37 < 0.388 -> kept (holdout no veto)
+    "ensemble": ("ensemble", [0.38] * 5),  # 0.38 not < 0.37 - 0.002 -> not kept
 }
 STEPS = [
     ("1. v1", "lightgbm_G5"),
@@ -31,6 +32,9 @@ STEPS = [
     ("4. tuned", "lgbm_tuned"),
     ("5. ensemble", "ensemble"),
 ]
+
+
+SELECTION = dict(selection_folds=(1, 2, 3, 4), holdout_fold=5)
 
 
 def _fold_metrics() -> pd.DataFrame:
@@ -42,12 +46,13 @@ def _fold_metrics() -> pd.DataFrame:
     return pd.DataFrame(rows).sample(frac=1.0, random_state=0).reset_index(drop=True)
 
 
-# Contract 6: columns, one row per step in step order
+# Contract 6: columns, one row per step in step order (Phase 2-3 adds rmsle_selection_mean)
 def test_ablation_table_columns_and_order():
     from favorita.experiments.r4_ablation import ablation_table
 
-    table = ablation_table(_fold_metrics(), STEPS)
-    assert list(table.columns) == COLUMNS
+    table = ablation_table(_fold_metrics(), STEPS, **SELECTION)
+    assert [c for c in table.columns if c in COLUMNS] == COLUMNS
+    assert "rmsle_selection_mean" in table.columns
     assert list(table["step"]) == [label for label, _ in STEPS]
     assert list(table["model_name"]) == [name for _, name in STEPS]
 
@@ -56,7 +61,7 @@ def test_ablation_table_columns_and_order():
 def test_ablation_table_statistics_and_deltas():
     from favorita.experiments.r4_ablation import ablation_table
 
-    table = ablation_table(_fold_metrics(), STEPS).set_index("model_name")
+    table = ablation_table(_fold_metrics(), STEPS, **SELECTION).set_index("model_name")
     for _, name in STEPS:
         values = FOLD_RMSLE[name][1]
         row = table.loc[name]
@@ -71,19 +76,19 @@ def test_ablation_table_statistics_and_deltas():
 
     assert table.loc["lgbm_tuned", "rmsle_mean"] == pytest.approx(0.375)
     assert table.loc["lgbm_zero", "delta_vs_v1"] == pytest.approx(-0.01)  # negative = better
-    # previous kept: zero rule for G6, tuned and ensemble
+    # previous kept: zero rule for G6 and tuned, tuned for ensemble; deltas of selection means
     assert table.loc["lgbm_zero", "delta_vs_previous_kept"] == pytest.approx(-0.01)
     assert table.loc["lgbm_g6", "delta_vs_previous_kept"] == pytest.approx(-0.001)
-    assert table.loc["lgbm_tuned", "delta_vs_previous_kept"] == pytest.approx(-0.015)
-    assert table.loc["ensemble", "delta_vs_previous_kept"] == pytest.approx(-0.01)
+    assert table.loc["lgbm_tuned", "delta_vs_previous_kept"] == pytest.approx(0.37 - 0.39)
+    assert table.loc["ensemble", "delta_vs_previous_kept"] == pytest.approx(0.38 - 0.37)
 
 
-# Contract 6: first step kept; kept iff mean < previous_kept.mean - tie and holdout <= previous_kept.holdout
+# Contract 6 + Phase 2-3: first step kept; kept iff selection mean < previous kept selection mean - tie
 def test_ablation_table_kept_rule():
     from favorita.experiments.r4_ablation import ablation_table
 
-    table = ablation_table(_fold_metrics(), STEPS)
-    assert [bool(k) for k in table["kept"]] == [True, True, False, False, True]
+    table = ablation_table(_fold_metrics(), STEPS, **SELECTION)
+    assert [bool(k) for k in table["kept"]] == [True, True, False, True, False]
 
 
 # Contract 6: tie band is a parameter; with tie=0 the G6 step (-0.001) is kept and
@@ -91,19 +96,22 @@ def test_ablation_table_kept_rule():
 def test_ablation_table_tie_parameter():
     from favorita.experiments.r4_ablation import ablation_table
 
-    table = ablation_table(_fold_metrics(), STEPS, tie=0.0)
-    assert [bool(k) for k in table["kept"]] == [True, True, True, False, True]
+    table = ablation_table(_fold_metrics(), STEPS, tie=0.0, **SELECTION)
+    assert [bool(k) for k in table["kept"]] == [True, True, True, True, False]
     by_name = table.set_index("model_name")
-    assert by_name.loc["ensemble", "delta_vs_previous_kept"] == pytest.approx(0.38 - 0.389)
+    assert by_name.loc["lgbm_tuned", "delta_vs_previous_kept"] == pytest.approx(0.37 - 0.389)
+    assert by_name.loc["ensemble", "delta_vs_previous_kept"] == pytest.approx(0.38 - 0.37)
 
 
-# Contract 6: holdout_fold selects the fold shown in rmsle_holdout and used by the kept rule
+# Contract 6: holdout_fold selects the fold shown in rmsle_holdout
 def test_ablation_table_holdout_fold_parameter():
     from favorita.experiments.r4_ablation import ablation_table
 
-    table = ablation_table(_fold_metrics(), STEPS, holdout_fold=1).set_index("model_name")
+    table = ablation_table(
+        _fold_metrics(), STEPS, selection_folds=(2, 3, 4, 5), holdout_fold=1
+    ).set_index("model_name")
     assert table.loc["lgbm_tuned", "rmsle_holdout"] == pytest.approx(0.37)
-    # On fold 1 the tuned step is no longer worse than the zero rule -> kept
+    # selection mean on folds 2-5 = 0.37625 < 0.388 -> kept
     assert bool(table.loc["lgbm_tuned", "kept"])
 
 
@@ -124,11 +132,11 @@ def test_ablation_table_reference_rows_do_not_start_the_chain():
         ],
         ignore_index=True,
     )
-    table = ablation_table(metrics, STEPS, reference=[("ref: design A", "design_a")])
+    table = ablation_table(metrics, STEPS, reference=[("ref: design A", "design_a")], **SELECTION)
     assert list(table["model_name"]) == ["design_a"] + [name for _, name in STEPS]
     assert not bool(table["kept"].iloc[0])
     assert np.isnan(table["delta_vs_previous_kept"].iloc[0])
     assert table["delta_vs_v1"].iloc[0] == pytest.approx(0.30 - 0.40)
     # The chain is the same as without the reference row, although design A is better than v1.
-    assert [bool(k) for k in table["kept"].iloc[1:]] == [True, True, False, False, True]
+    assert [bool(k) for k in table["kept"].iloc[1:]] == [True, True, False, True, False]
     assert np.isnan(table["delta_vs_previous_kept"].iloc[1])
