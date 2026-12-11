@@ -11,7 +11,7 @@ from conftest import SORT_COLS, align, changed_columns, mask_after_nan, perturb_
 
 from favorita.validation.folds import build_validation_folds
 
-HORIZON = 15
+from favorita.config import HORIZON
 SERIES = ["store_nbr", "family"]
 
 
@@ -53,7 +53,7 @@ def test_long_lag_sales_lag_16_counts_calendar_days(data):
     assert len(hole) == 1 and np.isnan(hole.iloc[0])
 
 
-# SPEC R1 A ("provably cutoff-safe"): features of rows up to train_end + 15 are identical
+# SPEC R1 A ("provably cutoff-safe"): features of rows up to train_end + HORIZON are identical
 # when sales, transactions and oil after train_end are NaN-masked or perturbed
 @pytest.mark.parametrize("change", ["mask", "perturb"])
 def test_long_lag_features_equal_on_masked_and_unmasked_panels(data, change):
@@ -87,7 +87,8 @@ def test_long_lag_features_equal_on_masked_and_unmasked_panels(data, change):
 # ---------------------------------------------------------------- design B
 
 
-# SPEC R1 B: training cutoffs are spaced, ascending, and every c + 15 <= train_end
+# SPEC R1 B: training cutoffs are spaced, ascending, the last window ends at train_end,
+# and every c + HORIZON <= train_end
 def test_training_cutoffs_stay_before_train_end():
     from favorita.features.direct import training_cutoffs
 
@@ -116,7 +117,7 @@ def _asof(data, cutoff, sales=None, transactions=None, oil=None):
     )
 
 
-# SPEC R1 B: h = date - cutoff in 1..15, exactly one row per series x h
+# SPEC R1 B: h = date - cutoff in 1..HORIZON, exactly one row per series x h
 def test_asof_features_horizon_and_row_grid(data):
     cutoff = pd.Timestamp("2017-03-31")
     out = _asof(data, cutoff)

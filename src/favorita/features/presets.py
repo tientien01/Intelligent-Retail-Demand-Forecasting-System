@@ -5,7 +5,10 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from .calendar import add_calendar_features
+import dataclasses
+
+from .calendar import add_calendar_features, add_pay_cycle_features
+from .cleaning import cap_known_outliers
 from .external import add_holiday_features, add_oil_features, add_store_features, add_transaction_features
 from .history import (
     add_promotion_history_features,
@@ -13,9 +16,12 @@ from .history import (
     prepare_panel,
     restore_panel_order,
 )
+from ..config import HORIZON
 from .direct import _build_direct, training_cutoffs
 from .grid import mask_after
 from .long_lag import build_long_lag_features
+from .options import FeatureOptions
+from .training_filter import training_row_mask
 
 
 def build_common_features(
@@ -79,16 +85,43 @@ def _check_design(design: str) -> None:
         raise ValueError(f"design must be one of {DESIGNS}, got {design!r}")
 
 
+def _resolve_options(options: FeatureOptions | None, design: str, encodings: bool = False) -> FeatureOptions:
+    """Validated options; the legacy ``encodings=True`` keyword switches G6 on."""
+
+    options = FeatureOptions() if options is None else options
+    if encodings and not options.encodings:
+        options = dataclasses.replace(options, encodings=True)
+    options.validate()
+    direct_only = [
+        name
+        for name, on in (
+            ("encodings", options.encodings),
+            ("rel_promo", options.rel_promo),
+            ("quake", options.quake),
+            ("train_filters", bool(options.train_filters)),
+        )
+        if on
+    ]
+    if direct_only and design != "direct":
+        raise ValueError(f"options {direct_only} need design='direct', got {design!r}")
+    return options
+
+
+def _direct_kwargs(options: FeatureOptions) -> dict:
+    return dict(encodings=options.encodings, rel_promo=options.rel_promo, quake=options.quake)
+
+
 def build_fold_features(
     df: pd.DataFrame,
     train_end: pd.Timestamp,
     *,
     design: str = "direct",
-    horizon: int = 15,
+    horizon: int = HORIZON,
     stores_df: pd.DataFrame | None = None,
     holidays_df: pd.DataFrame | None = None,
     oil_df: pd.DataFrame | None = None,
     transactions_df: pd.DataFrame | None = None,
+    options: FeatureOptions | None = None,
 ) -> pd.DataFrame:
     """Build features for one validation fold whose training data ends at ``train_end``.
 
@@ -101,18 +134,27 @@ def build_fold_features(
     ``design="direct"`` returns the as-of frame for cutoff ``train_end``
     (series x h = 1..horizon); ``design="long_lag"`` returns every row of
     ``df`` up to ``train_end + horizon`` with long-lag features.
+
+    ``options`` (``FeatureOptions``) adds the R10 feature switches; None or
+    the defaults give the R3 features. Training filters do not apply here
+    (there is no training frame).
     """
 
     _check_design(design)
+    options = _resolve_options(options, design)
     train_end = pd.Timestamp(train_end)
+    if options.clean_outliers:
+        df = cap_known_outliers(df, train_end)
     sales, oil, trans = _masked_inputs(df, train_end, oil_df, transactions_df)
     kwargs = dict(stores_df=stores_df, holidays_df=holidays_df, oil_df=oil, transactions_df=trans)
     if design == "direct":
-        features = _build_direct(sales, df, [train_end], horizon=horizon, **kwargs)
-        return features
-    rows = pd.to_datetime(sales["date"]) <= train_end + pd.Timedelta(days=horizon)
-    features = build_long_lag_features(sales, rows=rows, **kwargs)
-    return _restore_actual_sales(features, df)
+        features = _build_direct(sales, df, [train_end], horizon=horizon, **_direct_kwargs(options), **kwargs)
+    else:
+        rows = pd.to_datetime(sales["date"]) <= train_end + pd.Timedelta(days=horizon)
+        features = _restore_actual_sales(build_long_lag_features(sales, rows=rows, **kwargs), df)
+    if options.pay_cycle:
+        features = add_pay_cycle_features(features)
+    return features
 
 
 def build_fold_dataset(
@@ -122,12 +164,13 @@ def build_fold_dataset(
     design: str,
     n_cutoffs: int = 52,
     step_days: int = 7,
-    horizon: int = 15,
+    horizon: int = HORIZON,
     stores_df: pd.DataFrame | None = None,
     holidays_df: pd.DataFrame | None = None,
     oil_df: pd.DataFrame | None = None,
     transactions_df: pd.DataFrame | None = None,
     encodings: bool = False,
+    options: FeatureOptions | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame, list[str]]:
     """Train and validation tables for one fold of ``build_validation_folds``.
 
@@ -139,19 +182,30 @@ def build_fold_dataset(
 
     ``encodings=True`` adds the G6 columns (R4: last-year sales, family and
     store means as of each cutoff); only ``design="direct"`` supports it.
+
+    ``options`` (``FeatureOptions``, R10) switches the extra features and the
+    training-row filters; None or ``FeatureOptions()`` give exactly the R3
+    frames. ``clean_outliers`` caps known outliers dated <= ``train_end``
+    before anything is built; ``train_filters`` drop rows of the training
+    frame only (never of the validation frame) and read sales up to
+    ``train_end`` only. ``encodings``, ``rel_promo``, ``quake`` and
+    ``train_filters`` need ``design="direct"``.
     """
 
     _check_design(design)
-    if encodings and design != "direct":
-        raise ValueError(f"encodings=True needs design='direct', got {design!r}")
+    options = _resolve_options(options, design, encodings)
     train_end = pd.Timestamp(fold["train_end"])
     valid_start, valid_end = pd.Timestamp(fold["valid_start"]), pd.Timestamp(fold["valid_end"])
     cutoffs = training_cutoffs(train_end, n_cutoffs=n_cutoffs, step_days=step_days, horizon=horizon)
+    if options.clean_outliers:
+        df = cap_known_outliers(df, train_end)
     sales, oil, trans = _masked_inputs(df, train_end, oil_df, transactions_df)
     kwargs = dict(stores_df=stores_df, holidays_df=holidays_df, oil_df=oil, transactions_df=trans)
 
     if design == "direct":
-        frame = _build_direct(sales, df, [*cutoffs, train_end], horizon=horizon, encodings=encodings, **kwargs)
+        frame = _build_direct(
+            sales, df, [*cutoffs, train_end], horizon=horizon, **_direct_kwargs(options), **kwargs
+        )
         is_train = frame["cutoff"] < train_end
     else:
         dates = pd.to_datetime(sales["date"])
@@ -163,6 +217,13 @@ def build_fold_dataset(
     train_df = frame.loc[is_train & (frame["date"] <= train_end) & frame["sales"].notna()]
     valid_df = frame.loc[~is_train & in_window & frame["sales"].notna()]
     del frame
+    if options.train_filters:
+        keep = training_row_mask(train_df, sales, options.train_filters, options.dead_window)
+        train_df = train_df.loc[keep]
+    del sales
+    if options.pay_cycle:
+        train_df = add_pay_cycle_features(train_df)
+        valid_df = add_pay_cycle_features(valid_df)
 
     families = sorted(pd.Series(df["family"]).dropna().astype(str).unique())
     stores = sorted(pd.Series(df["store_nbr"]).dropna().unique())

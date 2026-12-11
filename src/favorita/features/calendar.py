@@ -35,3 +35,29 @@ def add_calendar_features(
     data["sin_dayofyear"] = np.sin(2 * np.pi * (data["dayofyear"] - 1) / 365.25)
     data["cos_dayofyear"] = np.cos(2 * np.pi * (data["dayofyear"] - 1) / 365.25)
     return data
+
+
+def add_pay_cycle_features(df: pd.DataFrame, date_col: str = "date") -> pd.DataFrame:
+    """Add the position in the public-sector pay cycle (paydays: the 15th and the month end).
+
+    - ``days_since_payday``: days since the latest payday on or before the date
+      (0 on a payday);
+    - ``days_to_payday``: days until the next payday on or after the date
+      (0 on a payday).
+
+    Known in advance (calendar only). Returns a copy.
+    """
+
+    if date_col not in df.columns:
+        raise KeyError(f"Missing date column: {date_col}")
+    data = df.copy()
+    date = pd.to_datetime(data[date_col])
+    day = date.dt.day.to_numpy()
+    days_in_month = date.dt.days_in_month.to_numpy()
+    month_end = day == days_in_month
+    # Before the 15th the latest payday is the previous month end, ``day`` days ago.
+    since = np.where(day < 15, day, np.where(month_end, 0, day - 15))
+    to = np.where(day <= 15, 15 - day, days_in_month - day)
+    data["days_since_payday"] = since.astype("int8")
+    data["days_to_payday"] = to.astype("int8")
+    return data

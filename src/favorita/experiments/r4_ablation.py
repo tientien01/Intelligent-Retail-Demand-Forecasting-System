@@ -6,30 +6,40 @@ Reads the R3 artifacts (``--r3-dir``: ``predictions.parquet`` and
 - reference: design A long lag (R3 ``lightgbm_A_long_lag``), shown for comparison,
   never part of the chain
 - 1. design B, v1 (R3 ``lightgbm_G5``): the start of the chain
+- 1b. R10 final (with ``--r10-dir``, when R10 kept any feature step): the
+  R10 model's predictions, parity-checked against v1; every later retrain
+  uses the R10 ``final_config.json`` feature options
 - 2. zero-sales rule on the current best (window N chosen on the selection folds)
 - 3. G6 encodings: LightGBM retrained on G5 + G6 columns
 - 4. Optuna: LightGBM tuned on the selection folds, refit on every fold
-- 5. Ridge G5 + current best LightGBM, mean in ``log1p`` space (weight 0.5)
+- Ridge alpha (reference row, not in the chain): alpha chosen from
+  ``RIDGE_ALPHAS`` on the selection folds, then refit on every fold
+- 5. Ridge + current best LightGBM, blended in ``log1p`` space with the weight
+  chosen on the selection folds
 
 Each step builds on the best kept LightGBM so far. "Kept" follows
-``ablation_table``: lower mean RMSLE than the previous kept step by more than
-``TIE`` and not worse on the holdout fold (the last fold). Every free choice
-(N, Optuna params) uses the selection folds only = every fold except the last.
+``ablation.ablation_table``: lower selection-fold mean RMSLE than the previous
+kept step by more than ``TIE``. The selection folds are every fold except the
+last (folds 1-4 on the full run); the last fold is the holdout: reported,
+never used to decide. Every free choice (N, Optuna params, Ridge alpha,
+ensemble weight) uses the selection folds only.
 
 Outputs in ``--out``: ``ablation.csv``, ``fold_metrics.csv`` (R3 rows used +
-new rows), ``predictions.parquet`` (R4-new models only),
-``rmsle_by_horizon.csv`` and ``best_params.json`` (Optuna).
+new rows), ``fold_deltas.csv`` (per-fold deltas vs the previous kept step),
+``predictions.parquet`` (R4-new models only), ``rmsle_by_horizon.csv`` and
+``best_params.json`` (Optuna, Ridge alpha, ensemble weight).
 
 Usage::
 
     uv run python -m favorita.experiments.r4_ablation [--data-dir data/raw]
-        [--r3-dir artifacts/r3] [--out artifacts/r4] [--quick]
-        [--steps zero,g6,optuna,ensemble] [--n-trials 30] [--timeout 2700]
+        [--r3-dir artifacts/r3] [--r10-dir artifacts/r10] [--out artifacts/r4] [--quick]
+        [--steps zero,g6,optuna,ridge_alpha,ensemble] [--n-trials 30] [--timeout 2700]
 """
 
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import gc
 import json
 import time
@@ -41,6 +51,8 @@ import numpy as np
 import pandas as pd
 
 from favorita.evaluation.metrics import ModelEvaluator
+from favorita.experiments.ablation import TABLE_COLUMNS, TIE, ablation_table, paired_fold_deltas
+from favorita.features.options import FeatureOptions
 from favorita.features.presets import build_fold_dataset
 from favorita.experiments.r1_designs import load_raw
 from favorita.experiments.r3_results import (
@@ -52,98 +64,26 @@ from favorita.experiments.r3_results import (
     QUICK,
     STEP_DAYS,
     _fit,
+    _last_cutoffs,
     cumulative_features,
     lightgbm_params,
     rmsle_by_horizon,
 )
-from favorita.models.postprocess import choose_zero_window, log_average, zero_recent_sales
+from favorita.models.postprocess import choose_ensemble_weight, choose_zero_window, log_average, zero_recent_sales
 from favorita.validation.folds import build_validation_folds
 
 G6_COLUMNS = ["sales_ly", "sales_ly_mean_7", "family_mean_28", "store_mean_28"]
-TIE = 0.002
 V1_NAME = "lightgbm_G5"
 RIDGE_NAME = "ridge_G5"
-STEPS = ("zero", "g6", "optuna", "ensemble")
+STEPS = ("zero", "g6", "optuna", "ridge_alpha", "ensemble")
 ZERO_CANDIDATES = (7, 14, 28, 56)
-ENSEMBLE_WEIGHT = 0.5
+RIDGE_ALPHAS = (0.1, 1.0, 10.0, 100.0, 1000.0)
 KEY = ["fold_id", "date", "store_nbr", "family"]
 PRED_COLUMNS = [
     "fold_id", "model_name", "date", "store_nbr", "family",
     "y_true", "y_pred", "y_pred_clipped", "horizon_day",
 ]
-TABLE_COLUMNS = [
-    "step", "model_name", "rmsle_mean", "rmsle_std", "rmsle_min", "rmsle_max",
-    "rmsle_holdout", "delta_vs_v1", "delta_vs_best_baseline", "delta_vs_previous_kept", "kept",
-]
-
-
-def ablation_table(
-    fold_metrics: pd.DataFrame,
-    steps: Sequence[tuple[str, str]],
-    v1: str = V1_NAME,
-    tie: float = TIE,
-    holdout_fold: int = 5,
-    reference: Sequence[tuple[str, str]] = (),
-) -> pd.DataFrame:
-    """One row per step: RMSLE across folds, deltas (this - reference) and "kept".
-
-    ``reference`` rows (e.g. design A) come first, for comparison only: they
-    are never kept and never act as the previous kept step. The first step is kept. Step i is kept when its mean is lower than the
-    previous kept step's mean by more than ``tie`` and its holdout-fold RMSLE
-    is not higher. The best baseline is the lowest mean among
-    ``model_family == "baseline"``.
-    """
-
-    grouped = fold_metrics.groupby("model_name")
-    means = grouped["rmsle"].mean()
-    families = grouped["model_family"].first()
-    baselines = families[families == "baseline"].index
-    if len(baselines) == 0:
-        raise ValueError("fold_metrics has no model_family == 'baseline' row")
-    best_baseline = float(means.loc[baselines].min())
-    if v1 not in means.index:
-        raise KeyError(f"v1 model {v1!r} not in fold_metrics")
-    v1_mean = float(means.loc[v1])
-
-    rows, previous = [], None
-    labelled = [(label, name, True) for label, name in reference] + [(label, name, False) for label, name in steps]
-    chain_index = 0
-    for label, name, is_reference in labelled:
-        if name not in means.index:
-            raise KeyError(f"step {label!r}: model {name!r} not in fold_metrics")
-        model_rows = fold_metrics.loc[fold_metrics["model_name"] == name]
-        values = model_rows["rmsle"].astype(float)
-        holdout = model_rows.loc[model_rows["fold_id"].astype(int) == int(holdout_fold), "rmsle"]
-        if len(holdout) != 1:
-            raise ValueError(f"model {name!r} needs exactly one row for holdout fold {holdout_fold}")
-        mean, holdout_value = float(values.mean()), float(holdout.iloc[0])
-
-        if is_reference:
-            kept, delta_previous = False, np.nan
-        elif chain_index == 0:
-            kept, delta_previous = True, np.nan
-        else:
-            delta_previous = mean - previous["rmsle_mean"]
-            kept = mean < previous["rmsle_mean"] - tie and holdout_value <= previous["rmsle_holdout"]
-        row = {
-            "step": label,
-            "model_name": name,
-            "rmsle_mean": mean,
-            "rmsle_std": float(values.std(ddof=1)),
-            "rmsle_min": float(values.min()),
-            "rmsle_max": float(values.max()),
-            "rmsle_holdout": holdout_value,
-            "delta_vs_v1": mean - v1_mean,
-            "delta_vs_best_baseline": mean - best_baseline,
-            "delta_vs_previous_kept": delta_previous,
-            "kept": bool(kept),
-        }
-        rows.append(row)
-        if not is_reference:
-            chain_index += 1
-        if kept:
-            previous = row
-    return pd.DataFrame(rows, columns=TABLE_COLUMNS)
+__all__ = ["ablation_table", "paired_fold_deltas", "run", "main"]
 
 
 # --- helpers -----------------------------------------------------------------
@@ -246,8 +186,59 @@ def _check_r3_folds(r3_pred: pd.DataFrame, r3_metrics: pd.DataFrame, folds: pd.D
             raise ValueError(f"R3 used n_cutoffs={sorted(r3_cutoffs)}, this run uses {n_cutoffs}")
 
 
-def _build_direct(data: dict, fold_row, n_cutoffs: int, encodings: bool):
-    """r3_results._build for design B, with the G6 ``encodings`` switch."""
+def _read_r10(r10_dir: Path):
+    """Kept R10 feature options, and the final R10 model's predictions and fold rows.
+
+    The final model is the last kept row of the R10 feature chain. Returns
+    ``(options, name, predictions, fold_metrics)``; ``name`` is None (and the
+    frames empty) when R10 kept no feature step.
+    """
+
+    paths = {name: r10_dir / name for name in
+             ("final_config.json", "ablation.csv", "fold_metrics.csv", "predictions.parquet")}
+    missing = [str(p) for p in paths.values() if not p.exists()]
+    if missing:
+        raise FileNotFoundError(
+            f"R10 artifacts not found: {missing}. Run `python -m favorita.experiments.r10_feature_experiments "
+            f"--out {r10_dir}` first."
+        )
+    options = FeatureOptions.from_dict(json.loads(paths["final_config.json"].read_text()))
+    if options.encodings:
+        raise ValueError("R10 final_config.json switches on encodings; G6 is an R4 step")
+    ablation = pd.read_csv(paths["ablation.csv"])
+    if "comparison" in ablation:
+        ablation = ablation.loc[ablation["comparison"] == "feature_chain"]
+    kept = ablation.loc[ablation["kept"].astype(bool)]
+    if kept.empty:
+        raise ValueError(f"{paths['ablation.csv']} has no kept row")
+    name = str(kept["model_name"].iloc[-1])
+    if name == V1_NAME:
+        if options != FeatureOptions():
+            raise ValueError(f"R10 kept no step but final_config.json is {options}")
+        return options, None, pd.DataFrame(columns=PRED_COLUMNS), pd.DataFrame()
+    predictions = pd.read_parquet(paths["predictions.parquet"], filters=[("model_name", "==", name)])
+    metrics = pd.read_csv(paths["fold_metrics.csv"])
+    metrics = metrics.loc[metrics["model_name"] == name]
+    if predictions.empty or metrics.empty:
+        raise ValueError(f"R10 artifacts in {r10_dir} lack rows for the final model {name!r}")
+    return options, name, predictions[PRED_COLUMNS].reset_index(drop=True), metrics
+
+
+def _ridge_train_cutoffs(r3_metrics: pd.DataFrame) -> int | None:
+    """Training cutoffs R3 used for Ridge (None = all), so R4 Ridge fits match R3."""
+
+    if "train_cutoffs" not in r3_metrics:
+        return None
+    values = set(r3_metrics.loc[r3_metrics["model_name"] == RIDGE_NAME, "train_cutoffs"].dropna().astype(str))
+    if not values or values == {"all"}:
+        return None
+    if len(values) != 1:
+        raise ValueError(f"R3 Ridge used several train_cutoffs settings: {sorted(values)}")
+    return int(values.pop())
+
+
+def _build_direct(data: dict, fold_row, n_cutoffs: int, options: FeatureOptions):
+    """r3_results._build for design B, with feature ``options`` (G6 ``encodings``, R10 switches)."""
 
     start = time.perf_counter()
     train_df, valid_df, columns = build_fold_dataset(
@@ -261,11 +252,11 @@ def _build_direct(data: dict, fold_row, n_cutoffs: int, encodings: bool):
         holidays_df=data["holidays"],
         oil_df=data["oil"],
         transactions_df=data["transactions"],
-        encodings=encodings,
+        options=options,
     )
     seconds = time.perf_counter() - start
     print(
-        f"[direct{' +G6' if encodings else ''}] fold {int(fold_row['fold_id'])}: train {len(train_df):,} rows, "
+        f"[direct{' +G6' if options.encodings else ''}] fold {int(fold_row['fold_id'])}: train {len(train_df):,} rows, "
         f"valid {len(valid_df):,} rows, {len(columns)} features, built in {seconds:.1f}s",
         flush=True,
     )
@@ -296,13 +287,16 @@ def run(
     timeout: float | None = 2700,
     *,
     data: dict[str, pd.DataFrame] | None = None,
+    r10_dir: str | Path | None = None,
 ) -> dict:
     """Run the R4 ablation and write its tables to ``out`` (skipped when None).
 
     ``quick`` = 2 folds, 8 training cutoffs, 100 trees (must match the R3 run).
-    ``steps`` is a subset of ``("zero", "g6", "optuna", "ensemble")``; skipped
-    steps are absent from the table. Returns ``ablation``, ``fold_metrics``,
-    ``predictions``, ``rmsle_by_horizon``, ``best_params`` and ``folds``.
+    ``steps`` is a subset of ``STEPS``; skipped steps are absent from the
+    table. ``r10_dir`` holds the R10 outputs: its kept feature options are
+    used by every retrain and its final model starts the chain after v1.
+    Returns ``ablation``, ``fold_deltas``, ``fold_metrics``, ``predictions``,
+    ``rmsle_by_horizon``, ``best_params`` and ``folds``.
     """
 
     unknown = set(steps) - set(STEPS)
@@ -340,38 +334,63 @@ def run(
     best = _Best(v1_pred, "G5")
     best_params: dict = {}
     lgbm_base = lightgbm_params(n_estimators)
+    feature_options = FeatureOptions()
 
     def all_metrics() -> pd.DataFrame:
         return pd.concat(metrics, ignore_index=True)
 
-    def record(label: str, preds: pd.DataFrame, fold_rows: pd.DataFrame) -> bool:
-        """Add a step; return whether ablation_table keeps it."""
+    def table_now() -> pd.DataFrame:
+        return ablation_table(
+            all_metrics(), table_steps, selection_folds=selection, holdout_fold=holdout,
+            tie=TIE, reference=reference_steps,
+        )
+
+    def record(label: str, preds: pd.DataFrame, fold_rows: pd.DataFrame, source: str = "r4") -> bool:
+        """Add a step; return whether ablation_table keeps it (selection folds only)."""
 
         name = preds["model_name"].iloc[0]
         _assert_parity(v1_pred, preds, name)
         new_predictions.append(preds[PRED_COLUMNS])
-        metrics.append(fold_rows.assign(source="r4", step=label))
+        metrics.append(fold_rows.assign(source=source, step=label))
         table_steps.append((label, name))
-        table = ablation_table(all_metrics(), table_steps, holdout_fold=holdout, reference=reference_steps)
+        table = table_now()
         kept = bool(table["kept"].iloc[-1])
         row = table.iloc[-1]
         print(
-            f"==> {label}: {name} mean {row['rmsle_mean']:.4f} holdout {row['rmsle_holdout']:.4f} "
-            f"delta vs previous kept {row['delta_vs_previous_kept']:+.4f} -> {'kept' if kept else 'not kept'}",
+            f"==> {label}: {name} selection mean (folds {list(selection)}) {row['rmsle_selection_mean']:.4f}, "
+            f"delta vs previous kept {row['delta_vs_previous_kept']:+.4f} -> {'kept' if kept else 'not kept'}; "
+            f"holdout fold {holdout} {row['rmsle_holdout']:.4f} (reported, not used); "
+            f"all-fold mean {row['rmsle_mean']:.4f}",
             flush=True,
         )
         return kept
+
+    # Step 1b: the R10 final model (kept feature options) on top of v1.
+    if r10_dir is not None:
+        r10_options, r10_name, r10_pred, r10_metrics = _read_r10(Path(r10_dir))
+        print(f"R10 final config: {r10_options}; final model {r10_name or V1_NAME}", flush=True)
+        if r10_name is not None:
+            r10_folds = sorted(int(f) for f in r10_metrics["fold_id"])
+            if r10_folds != fold_ids:
+                raise ValueError(f"R10 final model has folds {r10_folds}, this run uses {fold_ids}")
+            r10_metrics = r10_metrics.drop(columns=["source", "step"], errors="ignore")
+            if record("1b. R10 final", r10_pred, r10_metrics, source="r10"):
+                best.raw = best.final = r10_pred
+                best.base = best.name = r10_name
+                feature_options = r10_options
+            else:
+                print("R10 final model not kept on these folds: R10 feature options are not used", flush=True)
 
     def with_zero(raw: pd.DataFrame, base_name: str) -> pd.DataFrame:
         if best.zero_n is None:
             return raw
         return _apply_zero(raw, sales, folds, best.zero_n, f"{base_name}_zero{best.zero_n}")
 
-    # Step 2: zero-sales rule on v1.
+    # Step 2: zero-sales rule on the current best (v1, or the R10 final model).
     if "zero" in steps:
-        n_days = choose_zero_window(v1_pred, sales, folds, ZERO_CANDIDATES, selection)
-        name = f"{V1_NAME}_zero{n_days}"
-        zeroed = _apply_zero(v1_pred, sales, folds, n_days, name)
+        n_days = choose_zero_window(best.raw, sales, folds, ZERO_CANDIDATES, selection)
+        name = f"{best.base}_zero{n_days}"
+        zeroed = _apply_zero(best.raw, sales, folds, n_days, name)
         print(f"Zero rule: N = {n_days} chosen on folds {list(selection)} from {ZERO_CANDIDATES}", flush=True)
         extra = {"design": "B_direct", "feature_group": "G5", "zero_window": n_days}
         if record(f"2. zero-sales rule (N={n_days})", zeroed, _score(zeroed, "lightgbm", extra)):
@@ -381,19 +400,23 @@ def run(
     # Steps 3 and 4 retrain LightGBM; build the design-B frames once per fold.
     retrain = [s for s in ("g6", "optuna") if s in steps]
     kept_frames: dict[int, tuple] = {}
-    encodings = "g6" in steps
+    build_options = dataclasses.replace(feature_options, encodings="g6" in steps)
 
     def frames(fold_row):
         fold_id = int(fold_row["fold_id"])
         if fold_id in kept_frames:
             return kept_frames[fold_id]
-        return _build_direct(data, fold_row, n_cutoffs, encodings)
+        return _build_direct(data, fold_row, n_cutoffs, build_options)
 
     def columns_for(available: list[str], extra_columns: list[str]) -> list[str]:
-        wanted = set(cumulative_features("G5")) | set(extra_columns)
-        missing = wanted - set(available)
+        """G5 + the R10 option columns + ``extra_columns`` (G6 only when asked for)."""
+
+        g5 = set(cumulative_features("G5"))
+        missing = (g5 | set(extra_columns)) - set(available)
         if missing:
             raise RuntimeError(f"design-B frame lacks columns {sorted(missing)}")
+        option_columns = set(available) - g5 - set(G6_COLUMNS)
+        wanted = g5 | option_columns | set(extra_columns)
         return [c for c in available if c in wanted]
 
     def fit_all(name: str, params: dict, extra_columns: list[str], extra: dict, keep_for_optuna: bool):
@@ -446,7 +469,9 @@ def run(
         print(f"Optuna: {n_trials} trials (timeout {timeout}s) on folds {list(selection)}, "
               f"{len(columns)} columns ({best.columns_group})", flush=True)
         tune_start = time.perf_counter()
-        study = tune_lightgbm(fold_data, columns, dict(lgbm_base), n_trials, timeout=timeout, seed=42)
+        study = tune_lightgbm(
+            fold_data, columns, dict(lgbm_base), n_trials, timeout=timeout, seed=42, selection_folds=selection
+        )
         wall = time.perf_counter() - tune_start
         del fold_data
         tuned = best_lightgbm_params(study)
@@ -482,21 +507,77 @@ def run(
             best.raw, best.final, best.base, best.name = raw, final, base_name, final["model_name"].iloc[0]
             best.params = tuned
         gc.collect()
+
+    # Ridge alpha: chosen on the selection folds, then refit on every fold. A
+    # reference row (Ridge is the ensemble partner, not the chain's best model).
+    ensemble_ridge, ensemble_ridge_name = ridge_pred, RIDGE_NAME
+    if "ridge_alpha" in steps:
+        ridge_cutoffs = _ridge_train_cutoffs(r3_metrics)
+        ordered = [f for f in fold_ids if f in selection] + [f for f in fold_ids if f not in selection]
+        fold_by_id = {int(r["fold_id"]): r for _, r in folds.iterrows()}
+        ridge_preds: dict[float, list[pd.DataFrame]] = {}
+        ridge_rows: dict[float, list[pd.DataFrame]] = {}
+        chosen = None
+        for fold_id in ordered:
+            fold_row = fold_by_id[fold_id]
+            if fold_id not in selection and chosen is None:
+                scores = {a: float(np.mean([float(r["rmsle"].iloc[0]) for r in ridge_rows[a]])) for a in RIDGE_ALPHAS}
+                chosen = min(RIDGE_ALPHAS, key=lambda a: (scores[a], a))
+                best_params["ridge_alpha"] = chosen
+                best_params["ridge_alpha_selection_mean_rmsle"] = scores
+                print(f"Ridge alpha = {chosen:g} chosen on folds {list(selection)}: "
+                      f"{ {f'{a:g}': round(v, 5) for a, v in scores.items()} }", flush=True)
+            alphas = RIDGE_ALPHAS if fold_id in selection else (chosen,)
+            train_df, valid_df, available, seconds = kept_frames.pop(fold_id, None) or frames(fold_row)
+            train_df = _last_cutoffs(train_df, ridge_cutoffs)
+            columns = columns_for(available, [])
+            for alpha in alphas:
+                config = {"model_name": f"{RIDGE_NAME}_alpha{alpha:g}", "model_family": "ridge",
+                          "params": {"alpha": float(alpha)}}
+                pred, fold_metrics_row = _fit(
+                    fold_row, train_df, valid_df, columns, config,
+                    {"design": "B_direct", "feature_group": "G5", "ridge_alpha": float(alpha),
+                     "train_cutoffs": "all" if ridge_cutoffs is None else str(ridge_cutoffs),
+                     "feature_build_seconds": seconds},
+                )
+                ridge_preds.setdefault(alpha, []).append(pred)
+                ridge_rows.setdefault(alpha, []).append(fold_metrics_row)
+                gc.collect()
+            del train_df, valid_df
+            gc.collect()
+        if chosen is None:  # every fold is a selection fold
+            scores = {a: float(np.mean([float(r["rmsle"].iloc[0]) for r in ridge_rows[a]])) for a in RIDGE_ALPHAS}
+            chosen = min(RIDGE_ALPHAS, key=lambda a: (scores[a], a))
+            best_params["ridge_alpha"] = chosen
+            best_params["ridge_alpha_selection_mean_rmsle"] = scores
+        ensemble_ridge_name = f"{RIDGE_NAME}_alpha{chosen:g}"
+        ensemble_ridge = pd.concat(ridge_preds[chosen], ignore_index=True)[PRED_COLUMNS]
+        _assert_parity(v1_pred, ensemble_ridge, ensemble_ridge_name)
+        new_predictions.append(ensemble_ridge)
+        metrics.append(pd.concat(ridge_rows[chosen], ignore_index=True).assign(source="r4", step="ridge alpha"))
+        reference_steps.append(("reference: Ridge G5 (R3, alpha 1)", RIDGE_NAME))
+        reference_steps.append((f"reference: Ridge G5 alpha {chosen:g} (selection folds)", ensemble_ridge_name))
+        del ridge_preds, ridge_rows
     kept_frames.clear()
     gc.collect()
 
     if "ensemble" in steps:
-        base_name = f"ensemble_ridge_G5_{best.base}"
-        blended = log_average(best.raw, ridge_pred, ENSEMBLE_WEIGHT, model_name=base_name)
+        weight = choose_ensemble_weight(best.raw, ensemble_ridge, selection_folds=selection)
+        best_params["ensemble_weight"] = weight
+        print(f"Ensemble weight on {best.base} = {weight:g} chosen on folds {list(selection)} "
+              f"(partner {ensemble_ridge_name})", flush=True)
+        base_name = f"ensemble_{ensemble_ridge_name}_{best.base}"
+        blended = log_average(best.raw, ensemble_ridge, weight, model_name=base_name)
         blended["horizon_day"] = blended["horizon_day"].astype("int16")
         final = with_zero(blended, base_name)
         extra = {"feature_group": best.columns_group, "zero_window": best.zero_n,
-                 "ensemble_weight": ENSEMBLE_WEIGHT}
-        if record("5. Ridge+LightGBM avg", final, _score(final, "ensemble", extra)):
+                 "ensemble_weight": weight}
+        if record(f"5. Ridge+LightGBM blend (w={weight:g})", final, _score(final, "ensemble", extra)):
             best.final, best.name = final, final["model_name"].iloc[0]
 
     fold_metrics = all_metrics()
-    ablation = ablation_table(fold_metrics, table_steps, holdout_fold=holdout, reference=reference_steps)
+    ablation = table_now()
+    fold_deltas = paired_fold_deltas(fold_metrics, ablation, selection_folds=selection)
     baseline_means = fold_metrics.loc[fold_metrics["model_family"] == "baseline"].groupby("model_name")["rmsle"].mean()
     ablation["best_baseline"] = baseline_means.idxmin()
     ablation["holdout_fold"] = holdout
@@ -510,7 +591,8 @@ def run(
     )
     shown_models = [name for _, name in reference_steps + table_steps]
     horizon_source = pd.concat(
-        [r3_pred.loc[r3_pred["model_name"].isin([DESIGN_A_NAME, V1_NAME]), PRED_COLUMNS], prediction_table],
+        [r3_pred.loc[r3_pred["model_name"].isin([DESIGN_A_NAME, V1_NAME, RIDGE_NAME]), PRED_COLUMNS],
+         prediction_table],
         ignore_index=True,
     )
     horizon_source["family"] = horizon_source["family"].astype(str)
@@ -520,6 +602,7 @@ def run(
         out_dir = Path(out)
         out_dir.mkdir(parents=True, exist_ok=True)
         ablation.to_csv(out_dir / "ablation.csv", index=False)
+        fold_deltas.to_csv(out_dir / "fold_deltas.csv", index=False)
         fold_metrics.to_csv(out_dir / "fold_metrics.csv", index=False)
         stored = prediction_table.copy()
         stored["family"] = stored["family"].astype(str)
@@ -541,6 +624,7 @@ def run(
     print(f"\nOutputs in {where}; total {time.perf_counter() - started:.0f}s", flush=True)
     return {
         "ablation": ablation,
+        "fold_deltas": fold_deltas,
         "fold_metrics": fold_metrics,
         "predictions": prediction_table,
         "rmsle_by_horizon": by_horizon,
@@ -553,6 +637,10 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--data-dir", default="data/raw", help="raw Kaggle CSVs, relative to the cwd")
     parser.add_argument("--r3-dir", default="artifacts/r3", help="R3 outputs (predictions.parquet, fold_metrics.csv)")
+    parser.add_argument(
+        "--r10-dir", default=None,
+        help="R10 outputs (final_config.json, ablation.csv, predictions.parquet); default: no R10 step",
+    )
     parser.add_argument("--out", default="artifacts/r4")
     parser.add_argument("--quick", action="store_true", help="smoke run: 2 folds, 8 cutoffs, 100 trees")
     parser.add_argument("--steps", default=",".join(STEPS), help=f"comma-separated subset of {','.join(STEPS)}")
@@ -560,7 +648,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--timeout", type=float, default=2700, help="Optuna wall-time cap in seconds")
     args = parser.parse_args(argv)
     steps = tuple(s.strip() for s in args.steps.split(",") if s.strip())
-    run(args.data_dir, args.r3_dir, args.out, args.quick, steps, args.n_trials, args.timeout)
+    run(args.data_dir, args.r3_dir, args.out, args.quick, steps, args.n_trials, args.timeout, r10_dir=args.r10_dir)
 
 
 if __name__ == "__main__":

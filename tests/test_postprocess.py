@@ -309,3 +309,59 @@ def test_log_average_rejects_misaligned_inputs():
     for weight in (-0.1, 1.5):
         with pytest.raises(ValueError):
             log_average(a, b, weight=weight)
+
+
+# --- 4. choose_ensemble_weight (Phase 2-3 contract item 9) -------------------
+
+LOG_TRUE = np.log1p(10.0)
+
+
+def _weight_case(fold5_shift_a: float = 0.5, fold5_shift_b: float = -0.5):
+    """y_true = 10 everywhere; a and b are shifted in log1p space.
+
+    Folds 1-4: a = +0.3, b = -0.7 -> blend error w - 0.7 -> best w = 0.7.
+    Fold 5: shifts given (default +0.5 / -0.5 -> best w = 0.5).
+    """
+
+    rows_a, rows_b = [], []
+    for fold_id in range(1, 6):
+        shift_a, shift_b = (fold5_shift_a, fold5_shift_b) if fold_id == 5 else (0.3, -0.7)
+        for day in range(1, 4):
+            date = pd.Timestamp("2017-01-01") + pd.Timedelta(days=10 * fold_id + day)
+            for store in (1, 2):
+                rows_a.append((fold_id, date, store, "X", 10.0, float(np.expm1(LOG_TRUE + shift_a)), day))
+                rows_b.append((fold_id, date, store, "X", 10.0, float(np.expm1(LOG_TRUE + shift_b)), day))
+    a, b = _pred_rows(rows_a), _pred_rows(rows_b)
+    b["model_name"] = "ridge_G5"
+    return a, b
+
+
+# Contract 9: grid search on the selection folds (default 1-4, grid 0..1 step 0.1)
+def test_choose_ensemble_weight_hand_case():
+    from favorita.models.postprocess import choose_ensemble_weight
+
+    a, b = _weight_case()
+    assert choose_ensemble_weight(a, b) == pytest.approx(0.7)
+    assert choose_ensemble_weight(a, b, selection_folds=(1, 2, 3, 4)) == pytest.approx(0.7)
+    # Fold 5 alone favours a different weight.
+    assert choose_ensemble_weight(a, b, selection_folds=(5,)) == pytest.approx(0.5)
+
+
+# Contract 9: non-selection folds never change the answer
+def test_choose_ensemble_weight_ignores_non_selection_folds():
+    from favorita.models.postprocess import choose_ensemble_weight
+
+    answers = set()
+    for shift_a, shift_b in [(0.5, -0.5), (3.0, 2.0), (-2.0, -3.0), (0.0, 5.0)]:
+        a, b = _weight_case(shift_a, shift_b)
+        answers.add(round(float(choose_ensemble_weight(a, b, selection_folds=(1, 2, 3, 4))), 6))
+    assert answers == {0.7}
+
+
+# Contract 9: the grid is a parameter; the chosen weight is one of its values
+def test_choose_ensemble_weight_custom_grid():
+    from favorita.models.postprocess import choose_ensemble_weight
+
+    a, b = _weight_case()
+    assert choose_ensemble_weight(a, b, candidates=(0.0, 0.25, 0.5, 0.75, 1.0)) == pytest.approx(0.75)
+    assert choose_ensemble_weight(a, b, candidates=(0.0, 1.0)) == pytest.approx(1.0)

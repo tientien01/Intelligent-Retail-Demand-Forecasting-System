@@ -45,7 +45,7 @@ def _build_dataset(
 
 
 def add_horizon_day(prediction_df: pd.DataFrame, train_end) -> pd.DataFrame:
-    """Set ``horizon_day = (date - train_end).days`` (1..15 in a fold window), in place."""
+    """Set ``horizon_day = (date - train_end).days`` (1..HORIZON in a fold window), in place."""
 
     prediction_df["horizon_day"] = (
         pd.to_datetime(prediction_df["date"]) - pd.Timestamp(train_end)

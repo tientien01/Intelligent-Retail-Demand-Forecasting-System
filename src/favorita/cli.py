@@ -1,7 +1,7 @@
 """Command line: ``favorita train`` and ``favorita predict`` (SPEC R9).
 
     uv run favorita train                          # fit on data/raw up to the last sales date
-    uv run favorita predict --cutoff 2017-08-15    # 15-day forecast -> artifacts/forecasts/
+    uv run favorita predict --cutoff 2017-08-15    # 16-day forecast -> artifacts/forecasts/
 
 ``--n-cutoffs`` and ``--n-estimators`` shrink the model for a quick smoke run;
 the defaults are the final R4 configuration.
@@ -65,7 +65,7 @@ def build_parser() -> argparse.ArgumentParser:
     train.add_argument("--n-estimators", type=int, default=None, help="override the number of trees")
     train.set_defaults(handler=_train)
 
-    predict = commands.add_parser("predict", help="forecast the 15 days after the model's cutoff")
+    predict = commands.add_parser("predict", help="forecast the 16 days after the model's cutoff")
     predict.add_argument("--cutoff", default=None, help="must equal the model's cutoff (default: that cutoff)")
     predict.add_argument("--data-dir", default=str(RAW_DATA_DIR), help="folder with the Kaggle CSVs")
     predict.add_argument("--model-dir", default=str(MODELS_DIR))

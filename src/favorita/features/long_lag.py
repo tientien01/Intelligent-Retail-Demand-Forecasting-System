@@ -1,7 +1,7 @@
 """Design A: long lags (SPEC R1 A).
 
 Every sales, transactions and oil feature of a row dated ``d`` reads only
-data dated on or before ``d - min_lag``. With ``min_lag = 16`` and a 15-day
+data dated on or before ``d - min_lag``. With ``min_lag = 16`` and a 16-day
 horizon, no feature of a validation row can see the forecast window, so the
 table is built once on the full panel and is cutoff-safe by construction.
 Calendar, holidays, store metadata and ``onpromotion`` of the row's own date

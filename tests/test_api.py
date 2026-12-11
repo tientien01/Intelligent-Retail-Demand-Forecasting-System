@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from favorita.api import create_app
 
 CUTOFF = pd.Timestamp("2017-08-15")
-HORIZON = 15
+from favorita.config import HORIZON
 
 
 @pytest.fixture
@@ -52,7 +52,7 @@ def test_metadata_returns_model_and_validation_score(client):
     assert body["baseline_name"] == "log_weekday_profile"
 
 
-def test_forecast_returns_15_dated_values_in_order(client):
+def test_forecast_returns_horizon_dated_values_in_order(client):
     response = client.get("/forecast", params={"store_nbr": 1, "family": "DAIRY"})
     assert response.status_code == 200
     body = response.json()
@@ -62,7 +62,7 @@ def test_forecast_returns_15_dated_values_in_order(client):
     dates = [point["date"] for point in body["forecasts"]]
     assert len(dates) == HORIZON
     assert dates[0] == "2017-08-16"
-    assert dates[-1] == "2017-08-30"
+    assert dates[-1] == "2017-08-31"
     assert [point["sales"] for point in body["forecasts"]] == [float(i) for i in range(HORIZON)]
 
 

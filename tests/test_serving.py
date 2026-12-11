@@ -15,7 +15,7 @@ from favorita.serving import (
 )
 from conftest import N_DAYS, START, make_synthetic_data
 
-HORIZON = 15
+from favorita.config import HORIZON
 CUTOFF = pd.Timestamp(START) + pd.Timedelta(days=N_DAYS - HORIZON - 1)
 SMALL = {"n_estimators": 5, "num_leaves": 4, "min_child_samples": 1, "random_state": 0, "n_jobs": 1, "verbose": -1}
 
@@ -60,7 +60,7 @@ def test_promotions_from_test_csv_reach_the_forecast_features(trained):
     np.testing.assert_allclose(merged["onpromotion"], merged["onpromotion_test"])
 
 
-def test_forecast_has_15_non_negative_days_per_series(trained):
+def test_forecast_has_horizon_non_negative_days_per_series(trained):
     data, test, model, metadata = trained
     result = forecast(model, metadata, data, test)
     assert list(result.columns) == ["date", "store_nbr", "family", "h", "sales"]
@@ -110,8 +110,8 @@ def test_incomplete_forecast_window_is_rejected():
     early = CUTOFF - pd.Timedelta(days=5)
     data = {**data, "train": data["train"].loc[data["train"]["date"] <= early]}
     model, metadata = train_model(data, params=SMALL, n_cutoffs=4)
-    # test.csv starts 5 days after the model's cutoff: 5 of the 15 days have no rows.
-    with pytest.raises(ValueError, match="15 days"):
+    # test.csv starts 5 days after the model's cutoff: 5 of the HORIZON days have no rows.
+    with pytest.raises(ValueError, match=f"{HORIZON} days"):
         forecast(model, metadata, data, test)
 
 
@@ -140,7 +140,7 @@ def test_forecast_features_equal_the_validation_features_for_the_same_cutoff(tra
 
 def test_forecast_ignores_sales_after_the_cutoff(trained):
     data, test, model, metadata = trained
-    leaked = make_synthetic_data().sales  # same frame, but with the 15 future days of sales
+    leaked = make_synthetic_data().sales  # same frame, but with the HORIZON future days of sales
     expected = forecast(model, metadata, data, test)
     actual = forecast(model, metadata, {**data, "train": leaked}, test)
     pd.testing.assert_frame_equal(expected, actual)
