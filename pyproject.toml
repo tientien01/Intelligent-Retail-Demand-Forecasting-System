@@ -1,7 +1,7 @@
 [project]
 name = "favorita"
 version = "0.1.0"
-description = "15-day store x product-family sales forecasting on the Kaggle Favorita dataset"
+description = "16-day store x product-family sales forecasting on the Kaggle Favorita dataset"
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [

@@ -42,8 +42,9 @@ VALIDATION = {
     "baseline_name": "log_weekday_profile",
     "baseline_rmsle": 0.4372,
     "validation_note": (
-        "Every modelling choice was made on folds 1-4 (RMSLE 0.3874); fold 5 "
-        "(2017-07-31 to 2017-08-15) is the untouched holdout: RMSLE 0.4079 vs 0.5244 for the baseline. "
+        "Every R4/R10 choice was made on folds 1-4 (RMSLE 0.3874); fold 5 (2017-07-31 to 2017-08-15) "
+        "is the holdout for those choices: RMSLE 0.4079 vs 0.5244 for the baseline. Earlier design "
+        "choices saw an older 15-day fold covering 08-01..08-15. "
         "Series with no sales before a cutoff are not scored; the forecast gives them 0."
     ),
 }
