@@ -74,8 +74,12 @@ def build_sklearn_preprocessor(
     numeric_columns: list,
     log1p_columns: list | None = None,
     dtype=np.float64,
+    onehot_columns: list | None = None,
 ):
     """Build a fold-safe imputation, scaling, and one-hot pipeline.
+
+    ``onehot_columns`` are integer columns (e.g. ``dayofweek``) one-hot
+    encoded instead of scaled; they must not also be in ``numeric_columns``.
 
     ``log1p_columns`` (a subset of ``numeric_columns``) get ``log1p`` (after
     clipping at 0) before imputation and scaling, so level-scale inputs match a
@@ -96,6 +100,12 @@ def build_sklearn_preprocessor(
     ])
 
     transformers = [("categorical", categorical_transformer, categorical_columns)]
+    if onehot_columns:
+        integer_transformer = Pipeline(steps=[
+            ("imputer", SimpleImputer(strategy="most_frequent")),
+            ("onehot", OneHotEncoder(handle_unknown="ignore", sparse_output=True, dtype=dtype)),
+        ])
+        transformers.append(("onehot_integer", integer_transformer, list(onehot_columns)))
     if plain_numeric:
         transformers.append(("numeric", _numeric_pipeline(to_float, dtype), plain_numeric))
     if log_numeric:
@@ -106,8 +116,14 @@ def build_sklearn_preprocessor(
 
 
 class RidgeModel(BaseModel):
+    """Ridge on ``log1p`` target. ``onehot_columns``: integer feature columns
+    (e.g. ``["dayofweek", "day"]``) one-hot encoded instead of used as one
+    linear term; columns absent from the fitted frame are ignored."""
+
     def __init__(self, **params: Any):
         self.log_target = bool(params.pop("log_target", True))
+        onehot = params.pop("onehot_columns", None)
+        self.onehot_columns = list(onehot) if onehot else []
         self.params = dict(params)
         self.model = None
 
@@ -115,10 +131,13 @@ class RidgeModel(BaseModel):
         X, target, _ = unpack_model_dataset(train_data, y)
         feature_columns = X.columns.tolist()
         cat_cols, num_cols = get_feature_columns_by_type(X, feature_columns)
+        onehot = [c for c in self.onehot_columns if c in num_cols]
+        num_cols = [c for c in num_cols if c not in onehot]
         preprocessor = build_sklearn_preprocessor(
             categorical_columns=cat_cols,
             numeric_columns=num_cols,
             log1p_columns=log1p_input_columns(num_cols),
+            onehot_columns=onehot,
         )
         self.model = Pipeline(
             steps=[
@@ -139,4 +158,7 @@ class RidgeModel(BaseModel):
         return np.expm1(prediction) if self.log_target else prediction
 
     def get_params(self):
-        return {**self.params, "log_target": self.log_target}
+        params = {**self.params, "log_target": self.log_target}
+        if self.onehot_columns:
+            params["onehot_columns"] = list(self.onehot_columns)
+        return params

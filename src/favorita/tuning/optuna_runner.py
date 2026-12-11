@@ -93,9 +93,14 @@ def run_optuna_study(
 
 
 def default_lightgbm_space(trial) -> dict[str, Any]:
-    """R4 LightGBM search space (bagging is on in every trial: ``bagging_freq=1``)."""
+    """R4 LightGBM search space (bagging is on in every trial: ``bagging_freq=1``).
+
+    ``n_estimators`` is searched together with ``learning_rate``: a fixed tree
+    count would favour whichever rate happens to fit it.
+    """
 
     return {
+        "n_estimators": trial.suggest_int("n_estimators", 200, 1200, step=100),
         "num_leaves": trial.suggest_int("num_leaves", 15, 255, log=True),
         "learning_rate": trial.suggest_float("learning_rate", 0.02, 0.1, log=True),
         "min_child_samples": trial.suggest_int("min_child_samples", 10, 200, log=True),
@@ -126,12 +131,16 @@ def tune_lightgbm(
     seed: int = 42,
     search_space: SearchSpace | None = None,
     target_col: str = "sales",
+    selection_folds: Sequence[int] = (1, 2, 3, 4),
 ):
     """Tune LightGBM on prebuilt fold tables; no MLflow.
 
-    ``fold_data`` is a list of ``(fold_row, train_df, valid_df)``. The
-    objective is the mean RMSLE over those folds, each scored by
-    ``pipeline.run_fold``. ``base_params`` (``n_estimators``, ``log_target``,
+    ``fold_data`` is a list of ``(fold_row, train_df, valid_df)``. Only the
+    folds in ``selection_folds`` are fitted and scored (the holdout fold is
+    never read, even if present in ``fold_data``). The objective is the mean
+    RMSLE over those folds, each scored by ``pipeline.run_fold``; the running
+    mean is reported after every fold so a ``MedianPruner`` can stop a poor
+    trial early. ``base_params`` (``n_estimators``, ``log_target``,
     seeds, ...) are kept; the search space overrides only what it returns.
     Per-fold RMSLE and the full parameter set (base, search space and its
     constants) are stored in the trial user attrs. Returns the Study; refit
@@ -140,8 +149,10 @@ def tune_lightgbm(
 
     import optuna
 
+    selection = {int(f) for f in selection_folds}
+    fold_data = [item for item in fold_data if int(item[0]["fold_id"]) in selection]
     if not fold_data:
-        raise ValueError("fold_data is empty")
+        raise ValueError(f"fold_data has no fold in selection_folds {sorted(selection)}")
     space = search_space or default_lightgbm_space
     base = dict(base_params)
 
@@ -153,7 +164,7 @@ def tune_lightgbm(
             "params": params,
         }
         scores: dict[str, float] = {}
-        for fold_row, train_df, valid_df in fold_data:
+        for step, (fold_row, train_df, valid_df) in enumerate(fold_data):
             fold_id = int(fold_row["fold_id"])
             _, _, metrics = run_fold(
                 fold_id=fold_id,
@@ -164,6 +175,10 @@ def tune_lightgbm(
                 model_config=model_config,
             )
             scores[str(fold_id)] = float(metrics["rmsle"].iloc[0])
+            trial.report(float(np.mean(list(scores.values()))), step)
+            if trial.should_prune():
+                trial.set_user_attr("fold_rmsle", scores)
+                raise optuna.TrialPruned()
         trial.set_user_attr("fold_rmsle", scores)
         trial.set_user_attr("params", params)
         return float(np.mean(list(scores.values())))
@@ -184,6 +199,7 @@ def tune_lightgbm(
         study = optuna.create_study(
             direction="minimize",
             sampler=optuna.samplers.TPESampler(seed=seed),
+            pruner=optuna.pruners.MedianPruner(n_startup_trials=5, n_warmup_steps=1),
         )
         study.optimize(objective, n_trials=n_trials, timeout=timeout, callbacks=[report])
     finally:

@@ -145,3 +145,40 @@ def log_average(
     if "horizon_day" in out:
         columns.append("horizon_day")
     return out[columns]
+
+
+ENSEMBLE_WEIGHTS = tuple(round(0.1 * i, 10) for i in range(11))
+
+
+def choose_ensemble_weight(
+    a: pd.DataFrame,
+    b: pd.DataFrame,
+    candidates: Iterable[float] = ENSEMBLE_WEIGHTS,
+    selection_folds: Iterable[int] = (1, 2, 3, 4),
+) -> float:
+    """Weight w of ``log_average(a, b, w)`` with the lowest mean per-fold RMSLE over ``selection_folds``.
+
+    ``a`` and ``b`` are prediction tables (R3 schema) with the same keys.
+    Folds outside ``selection_folds`` are never read; ties go to the first
+    candidate in ascending order.
+    """
+
+    selection = [int(f) for f in selection_folds]
+    weights = sorted(float(w) for w in candidates)
+    if not weights:
+        raise ValueError("candidates is empty")
+    in_a = a.loc[a["fold_id"].astype(int).isin(selection)]
+    in_b = b.loc[b["fold_id"].astype(int).isin(selection)]
+    present = set(in_a["fold_id"].astype(int))
+    missing = [f for f in selection if f not in present]
+    if missing:
+        raise ValueError(f"no predictions for selection folds {missing}")
+
+    best_w, best_score = None, np.inf
+    for weight in weights:
+        blended = log_average(in_a, in_b, weight=weight)
+        scores = [_fold_rmsle(group) for _, group in blended.groupby("fold_id", sort=True)]
+        score = float(np.mean(scores))
+        if score < best_score:
+            best_w, best_score = weight, score
+    return best_w
