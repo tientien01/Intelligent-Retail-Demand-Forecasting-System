@@ -109,9 +109,13 @@ note. Notebook 03 runs top to bottom on a fresh kernel.
 "Improved" means better than the **first honest LightGBM score from R3**
 (call it v1), on the same folds. Beating the leaked 0.377 is not a goal.
 
-Candidate steps, each kept only if it lowers mean RMSLE versus the previous
-step. Steps 1–2 are required; steps 3–5 are stretch goals, done only if R9
-is on schedule:
+Candidate steps, each kept only if it lowers the mean RMSLE over the
+selection folds (folds 1–4) by more than 0.002 versus the previous kept step.
+Fold 5 is the holdout: its RMSLE is reported next to every step but never
+decides keep or drop (decided 2026-12-11). Every free choice (zero-sales
+window, Optuna parameters, Ridge alpha, ensemble weight) is also made on
+folds 1–4 only. Steps 1–2 are required; steps 3–5 are stretch goals, done
+only if R9 is on schedule:
 
 1. Design B over design A (R1).
 2. Zero-sales handling: predict 0 for series with no sales in the last
@@ -122,12 +126,54 @@ is on schedule:
    `tuning/optuna_runner.py`: it passes the string columns `model_name` and
    `model_family` to `log_metrics`, which casts every value to float and
    crashes on trial 0.
-5. Simple average of the Ridge and LightGBM predictions (aligned on fold,
-   date, store and family), kept only if it beats the best single model.
+5. Average of the Ridge and LightGBM predictions in `log1p` space (aligned
+   on fold, date, store and family), with the Ridge alpha and the blend
+   weight chosen on folds 1–4, kept only if it beats the best single model.
 
-Accept when: an ablation table lists every step with its RMSLE, the delta
-versus v1 and versus the best baseline, and the per-fold spread. A step
-that does not help stays in the table as "not kept".
+When R10 kept any feature step, its final model enters the chain right after
+v1 ("1b. R10 final", `r4_ablation --r10-dir`), and every later retrain uses
+the R10 feature options.
+
+Accept when: an ablation table lists every step with its RMSLE (all folds,
+selection-fold mean and holdout fold), the delta versus v1 and versus the
+best baseline, and the per-fold spread; `fold_deltas.csv` holds the paired
+per-fold deltas versus the previous kept step. A step that does not help
+stays in the table as "not kept".
+
+### R10. EDA-driven feature experiments
+
+Findings of the reworked EDA (notebook 01) turned into switches of
+`favorita.features.options.FeatureOptions`, each tested on top of the
+options kept so far, from v1 (R3 `lightgbm_G5`, reused), with the R3
+LightGBM settings. Same keep rule as R4: selection folds 1–4, tie band
+0.002, fold 5 reported only. All switches off reproduce the R3 frames
+exactly.
+
+1. `filter_leading_zeros`: drop training rows of a series that has not sold
+   yet at the row's cutoff.
+2. `filter_closures`: drop training rows whose store sold 0 in total on the
+   target date while another store sold.
+3. `filter_dead_series`: drop training rows of a series with no sale in the
+   28 days up to the cutoff.
+4. `pay_cycle`: days since and to the nearest payday (15th, month end).
+5. `rel_promo`: target-date `onpromotion` divided by the series' mean over
+   the 28 and 56 days up to the cutoff.
+6. `clean_outliers`: cap the store 39 MEATS 2016-10-07 spike at the max of
+   the previous 56 days (only when dated on or before `train_end`).
+7. `quake`: the April 2016 earthquake lies in the 56 days up to the cutoff.
+
+Filters change the training frame only; the validation frame is never
+filtered, so every step is scored on the same rows as v1. A separate Ridge
+comparison tests one-hot `dayofweek` and `day` (`ridge_G5_onehot` versus
+`ridge_G5`).
+
+Run with `uv run python -m favorita.experiments.r10_feature_experiments
+--r3-dir artifacts/r3 --out artifacts/r10`.
+
+Accept when: `ablation.csv`, `fold_metrics.csv`, `fold_deltas.csv`,
+`predictions.parquet`, `rmsle_by_horizon.csv` and `final_config.json` (the
+kept options) are written; each option has a leak test (data after the
+cutoff never changes training rows or features); `uv run pytest -q` passes.
 
 ### R5. Error analysis
 
