@@ -87,7 +87,7 @@ def test_long_lag_features_equal_on_masked_and_unmasked_panels(data, change):
 # ---------------------------------------------------------------- design B
 
 
-# SPEC R1 B: training cutoffs are spaced, ascending, keep train_end's weekday,
+# SPEC R1 B: training cutoffs are spaced, ascending, the last window ends at train_end,
 # and every c + HORIZON <= train_end
 def test_training_cutoffs_stay_before_train_end():
     from favorita.features.direct import training_cutoffs
@@ -99,9 +99,7 @@ def test_training_cutoffs_stay_before_train_end():
     stamps = [pd.Timestamp(c) for c in cutoffs]
     assert stamps == sorted(stamps)
     assert all((b - a).days == 7 for a, b in zip(stamps, stamps[1:]))
-    # Last cutoff is a whole number of weeks back: 7 * ceil(HORIZON / 7) days.
-    assert stamps[-1] == train_end - pd.Timedelta(days=7 * -(-HORIZON // 7))
-    assert all(c.day_of_week == train_end.day_of_week for c in stamps)
+    assert stamps[-1] == train_end - pd.Timedelta(days=HORIZON)
     assert all(c + pd.Timedelta(days=HORIZON) <= train_end for c in stamps)
 
 

@@ -80,7 +80,8 @@ Order is chosen so each expensive run happens once.
 
 ## Progress
 
-- [ ] 1. Horizon 16 + cutoff alignment, tests, R3 re-run
+- [x] 1a. Horizon 16 + cutoff alignment + tests (c419bc9)
+- [ ] 1b. R3 re-run, old vs new numbers
 - [ ] 2. 02 feature experiments (runner + tests + notebook), remove 02a/02b
 - [ ] 3. R4 fairness changes + re-run, serving retrain
 - [ ] 4. 03 / 04 re-execution and text
@@ -103,6 +104,13 @@ Order is chosen so each expensive run happens once.
   same weekday as the forecast cutoff; costs 5 days of the most recent training targets.
 - 2026-12-11 (auto): old R3/R4 outputs copied to `artifacts/r3_h15_baseline`,
   `artifacts/r4_h15_baseline` for the old-vs-new comparison.
+
+- 2026-12-11 (auto): Phase 2/3 design forks per the Architect blueprint — training filters as
+  three separate steps; earthquake as an as-of history flag (reported "not applicable" if it flags
+  no row); dead-series window fixed at 28 days; Ridge one-hot compared on R3 rows;
+  `n_estimators` in the Optuna space with a median pruner instead of early stopping.
+- 2026-12-11 (auto): R4 keep rule loses its fold-5 veto (user's folds 1-4 rule); shared
+  `experiments/ablation.py` used by R10 and R4.
 
 ## Needs your input
 

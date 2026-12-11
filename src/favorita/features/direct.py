@@ -35,17 +35,15 @@ def training_cutoffs(
     step_days: int = 7,
     horizon: int = HORIZON,
 ) -> list[pd.Timestamp]:
-    """Ascending cutoffs ``step_days`` apart; the last is ``train_end - 7 * ceil(horizon / 7)`` days.
+    """Ascending cutoffs ``step_days`` apart; the last is ``train_end - horizon`` days.
 
-    The offset is the smallest whole number of weeks that covers the horizon, so
-    every training window ends on or before ``train_end`` and, with weekly steps,
-    every training cutoff falls on the same weekday as the forecast cutoff
-    ``train_end``: a feature read "at the cutoff" (e.g. last day's sales) then
-    has the same weekday in training and at forecast time.
+    The last training window therefore ends exactly at ``train_end``. Aligning
+    the cutoffs to ``train_end``'s weekday (last cutoff ``train_end - 21`` for
+    h = 16) was measured on 2026-12-11 and rejected: it drops the 5 most recent
+    training days and scored +0.0019 RMSLE worse on folds 1-4 (LightGBM G5).
     """
 
-    offset = 7 * int(np.ceil(horizon / 7))
-    last = pd.Timestamp(train_end) - pd.Timedelta(days=offset)
+    last = pd.Timestamp(train_end) - pd.Timedelta(days=horizon)
     return [last - pd.Timedelta(days=step_days * (n_cutoffs - 1 - i)) for i in range(n_cutoffs)]
 
 

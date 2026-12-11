@@ -10,6 +10,10 @@ artifacts/r3/
 artifacts/r3_quick/
 artifacts/r4/
 artifacts/r4_quick/
+artifacts/r10/
+artifacts/r10_quick/
+artifacts/*_h15_baseline/
+.claude/worktrees/
 
 # Python
 __pycache__/

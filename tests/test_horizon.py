@@ -1,13 +1,13 @@
 """The product horizon is the 16 days of the Kaggle test set (2017-08-16..2017-08-31).
 
 One value, ``favorita.config.HORIZON``, drives every module-level HORIZON and
-every default ``horizon`` parameter; training cutoffs sit a whole number of
-weeks before ``train_end`` so they share its weekday.
+every default ``horizon`` parameter; the last training cutoff is exactly
+``horizon`` days before ``train_end`` (weekday alignment was measured and
+rejected, see ``features.direct.training_cutoffs``).
 """
 
 import importlib
 import inspect
-import math
 
 import pandas as pd
 import pytest
@@ -59,19 +59,19 @@ def test_default_horizon_parameter_equals_config(module_name, function_name):
 @pytest.mark.parametrize(
     "horizon, train_end, expected_offset_days",
     [
-        (16, "2017-08-15", 21),
-        (16, "2017-07-31", 21),
-        (15, "2017-08-15", 21),
+        (16, "2017-08-15", 16),
+        (16, "2017-07-31", 16),
+        (15, "2017-08-15", 15),
         (7, "2017-08-15", 7),
         (14, "2017-06-03", 14),
-        (1, "2017-06-03", 7),
+        (1, "2017-06-03", 1),
     ],
 )
-def test_training_cutoffs_last_is_whole_weeks_before_train_end(horizon, train_end, expected_offset_days):
+def test_training_cutoffs_last_window_ends_at_train_end(horizon, train_end, expected_offset_days):
     from favorita.features.direct import training_cutoffs
 
     train_end = pd.Timestamp(train_end)
-    assert expected_offset_days == 7 * math.ceil(horizon / 7)
+    assert expected_offset_days == horizon
 
     stamps = [pd.Timestamp(c) for c in training_cutoffs(train_end, n_cutoffs=6, step_days=7, horizon=horizon)]
 
@@ -79,5 +79,4 @@ def test_training_cutoffs_last_is_whole_weeks_before_train_end(horizon, train_en
     assert stamps == sorted(stamps)
     assert all((b - a).days == 7 for a, b in zip(stamps, stamps[1:]))
     assert stamps[-1] == train_end - pd.Timedelta(days=expected_offset_days)
-    assert all(c.day_of_week == train_end.day_of_week for c in stamps)
     assert all(c + pd.Timedelta(days=horizon) <= train_end for c in stamps)
